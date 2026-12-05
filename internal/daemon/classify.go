@@ -374,8 +374,8 @@ type Config struct {
 const maxConfigSize = 1 << 20
 
 // LoadConfig reads the daemon's configuration and makes its classifier. The file must be a
-// regular file of at most 1 MiB, and on Linux and macOS the user's and writable by no one else,
-// as the policy file is; anything in it the daemon does not know is an error, a key spelled in
+// regular file of at most 1 MiB, and on Linux and macOS the user's and writable by no one else;
+// anything in it the daemon does not know is an error, a key spelled in
 // another case included.
 func LoadConfig(path string) (*Classifier, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|openNonBlock, 0)

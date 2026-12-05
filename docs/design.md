@@ -134,7 +134,7 @@ M2b delivers the policy as `broker.Policy`, read by `ParsePolicy` or `LoadPolicy
   `Policy`, which refuses everything, so a caller that misses the error runs nothing.
   `LoadPolicy` reads a regular file of at most 1 MiB, following a link; it opens without
   waiting, so a pipe at the name is refused rather than hanging. On Linux and macOS the file
-  must be the user's own and writable by no one else.
+  must be the user's own or root's, and writable by no one but its owner.
 - `Command.Policy` makes `Run` judge the command before it starts. A refusal returns a
   `*RefusedError` (`ErrRefused`) naming the rule, and the command does not run.
 - An ask goes to `Command.Ask` (M2c, #20), a callback for a caller that can put the command to
@@ -524,9 +524,13 @@ The policy file, the socket and the audit all belong to the user the agents run 
 agent that means to can change the policy, talk to the daemon, or edit the audit (#21). On
 Linux and macOS the broker refuses a policy others can write and keeps its files owner-only; on
 Windows it relies on the access lists of the user's own directories. Either way that stops
-another user, not the same one. The gate as a whole stops accidents and keeps an honest agent within
-bounds; it does not contain a hostile one running as the same user. That needs a separate user
-or a sandbox, outside this project's first scope.
+another user, not the same one. A policy root owns is read as well: a caller that runs the gate
+under an account of its own can name, with `--policy`, a file that account's commands cannot
+change. Only the file is checked: every directory on that path, and any link in it, must be
+writable by root alone too, or a command can put a file of the account's own at the name. The
+user's default `policy.json` stays in a directory those commands can write. The gate as a whole stops accidents and keeps an honest agent within bounds; it does not contain a
+hostile one running as the same user. That needs a separate user or a sandbox, outside this
+project's first scope.
 
 ## Integrations, in order
 
