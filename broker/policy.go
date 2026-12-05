@@ -228,9 +228,9 @@ func parsePolicy(data []byte) (*Policy, error) {
 }
 
 // LoadPolicy reads a policy file (see ParsePolicy). On Linux and macOS the file must be the
-// user's own and writable by no one else, since whoever can change it decides what runs; on
-// Windows its access list decides, as for the audit. A link is followed: what is checked is the
-// file opened. With an error comes a Policy that refuses with it, as from ParsePolicy.
+// user's own or root's and writable by no one but its owner, since whoever can change it decides
+// what runs; on Windows its access list decides, as for the audit. A link is followed: what is
+// checked is the file opened. With an error comes a Policy that refuses with it, as from ParsePolicy.
 func LoadPolicy(path string) (*Policy, error) {
 	p, err := loadPolicy(path)
 	if err != nil {

@@ -90,6 +90,11 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-05: #84 (PR #86). On Linux and macOS a policy file may be root's as well as the
+  user's own, still writable by no one but its owner. A caller that runs the gate under a
+  low-privilege account can then name a policy that account's commands cannot rewrite; root can
+  already replace the gate, so no one new is trusted. The audit, the daemon's configuration and
+  its socket keep the user-only rule. An owner that cannot be read now refuses the file.
 - 2026-11-26: PR #80. The first release, v0.1.0, source only, tagged on this PR's merge once
   `main` was green on all three platforms after #78 (PR #79); the README's install section names
   it instead of "no tagged release yet".

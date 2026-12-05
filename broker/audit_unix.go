@@ -27,13 +27,23 @@ func ownerOnly(path string, mode os.FileMode) error {
 	return nil
 }
 
-// onlyOwnerWrites refuses a file another user owns or anyone but its owner can write.
+// onlyOwnerWrites refuses a policy file that anyone but its owner can write, or that neither the
+// user nor root owns.
 func onlyOwnerWrites(path string, fi os.FileInfo) error {
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("%s: its owner cannot be read", path)
+	}
+	return ownerWrites(path, st.Uid, os.Getuid(), fi.Mode().Perm())
+}
+
+// ownerWrites: root can already replace the gate, so a file only root writes is trusted too.
+func ownerWrites(path string, owner uint32, self int, perm os.FileMode) error {
+	if int(owner) != self && owner != 0 {
 		return fmt.Errorf("%s belongs to another user", path)
 	}
-	if fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("%s can be written by others (mode %v)", path, fi.Mode().Perm())
+	if perm&0o022 != 0 {
+		return fmt.Errorf("%s can be written by others (mode %v)", path, perm)
 	}
 	return nil
 }

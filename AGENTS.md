@@ -78,8 +78,8 @@ pull requests must never reach the owner's machines.
 - Commit messages: the area first, lower case, then a plain sentence (`broker: kill the whole tree
   when a command times out`), one logical change per commit. No emoji, no AI attribution anywhere
   (no `Co-Authored-By`, `Assisted-by` or "Generated with", in commits, PR text, comments or
-  docs). Commits carry the owner's identity, `cristiangirlea@gmail.com`: check
-  `git config user.email` first.
+  docs). Commits carry the owner's identity with GitHub's no-reply address,
+  `cristiangirlea@users.noreply.github.com`: check `git config user.email` first.
 - Self-review with `/code-review`. A finding is blocking when it is a defect this branch brings in,
   a missing test for what it changes, a broken house rule, or a security hole: fix each as its own
   commit, with the smallest change that closes it, and don't squash. Everything else (problems
