@@ -110,7 +110,7 @@ var auditWrite = func(f *os.File, line []byte) error {
 }
 
 // write appends the line and closes the file.
-func (af *auditFile) write(rec auditRecord) error {
+func (af *auditFile) write(rec any) error {
 	defer af.f.Close()
 	line, err := json.Marshal(rec)
 	if err != nil {

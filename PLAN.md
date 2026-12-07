@@ -90,6 +90,14 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-07: #87 (PR #88). The "no network" rule gets one exception, decided by the owner:
+  `adanext-exec egress`, an allowlist proxy for a job that Ada runs in a container on a network
+  with no other way out. Ada offers it beside a proxy of its own, as a setting, so the gate
+  already mounted for the job's commands also holds and audits its connections. It tunnels only
+  to port 443 of the hosts it is given, only to public addresses, and writes a line for every
+  connection into the command audit's day files; it refuses to listen without an audit, and a
+  tunnel without one. `run`, `check`, `serve`, `hook` and the daemon stay without network.
+
 - 2026-12-05: #84 (PR #86). On Linux and macOS a policy file may be root's as well as the
   user's own, still writable by no one but its owner. A caller that runs the gate under a
   low-privilege account can then name a policy that account's commands cannot rewrite; root can

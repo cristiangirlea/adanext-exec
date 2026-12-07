@@ -3,7 +3,8 @@
 **Status: built and in use by harness; AdaNext OS's side is still planned.** Built: one command
 contained (a timeout, a whole-tree kill, an output cap, an audit line), the policy, the binary's
 `run` and `check`, shared heavy-command slots (`serve`), memory ceilings, the Claude Code hook,
-output shaping with `original` to read back what was shaped, and harness running its commands
+output shaping with `original` to read back what was shaped, an audited allowlist proxy for an
+isolated job's container (`egress`), and harness running its commands
 through the binary (M0 to M7 and M9). Planned: AdaNext OS's daemon running its task commands
 through the binary (M8). [docs/design.md](docs/design.md) is the design, and [PLAN.md](PLAN.md)
 lists the milestones in the order they land.

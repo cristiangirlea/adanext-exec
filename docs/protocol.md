@@ -235,6 +235,48 @@ reads, for the project in `CLAUDE_PROJECT_DIR` (else the input's `cwd`), and mat
 claude-code.md describes. The strictest of those rules and the policy decides. The rewrite
 carries no approval for an ask that is only yours.
 
+## `adanext-exec egress`
+
+```
+adanext-exec egress [--listen ADDR] [--audit-dir DIR] --host HOST [--host HOST...]
+```
+
+An allowlist proxy for a job in a container whose network leads nowhere but here. It is the
+binary's only network code, meant to run in a container of its own on the job's network (Ada's
+`isolation.egress: gate`), never on the user's computer. It serves until it is stopped (Ctrl+C or
+a terminate request), then ends every tunnel.
+
+- `--host` (at least one) is an exact host name, or `*.` and a domain of at least two labels,
+  which matches exactly one label before the domain (`*.example.com` matches `api.example.com`,
+  not `example.com` or `a.b.example.com`). An address or any other form is refused (121).
+- `--listen` defaults to `127.0.0.1:3128`; `--audit-dir` to the user's state directory, as for
+  `run`.
+- A client asks with `CONNECT host:443`. Only port 443 of a listed host passes, and only to the
+  public addresses its name resolves to: no private, loopback, link-local, shared, documentation,
+  translation or other reserved range. The address checked is the address dialled. Anything else
+  is answered 400, 403, 405 or 502 and the connection closed.
+- Limits: a request of at most 16 KiB within 15 seconds, 10 seconds to resolve and dial, at most
+  64 clients at once (more are closed unanswered).
+
+Standard output gets one line once it listens: `egress proxy ready on ADDR for HOST...`.
+Standard error gets `tunnel to "host:443"` for each tunnel, `refused "target": why` for each
+refusal (secrets the audit's redaction recognises taken out, then cut at 260 bytes), `refused a
+client: ...` for a client over the limit or one that sent no request, and `audit: ...` when an
+audit line could not be written.
+
+**Every connection is audited**, in the same day files as commands, with `"kind": "connection"`
+(a command's line has no `kind`): `listening` once at the start (`address` the listener,
+`target` the hosts), `refused` with its `reason` (and an empty `target` for a client over the
+limit or one whose request could not be read), `opened` with the `address` dialled before the
+client hears 200, and `closed`, however the tunnel ended, with `duration_ms`, `bytes_sent` (from
+the client) and `bytes_received`. `time` is when the connection began, also on a `closed` line;
+a field with nothing to say (a zero count, no address) is left out. A proxy whose first line
+cannot be written does not listen (126), and a tunnel whose `opened` line cannot be written is
+refused (502). Names are resolved rooted (`api.example.com.`), so no search domain applies.
+
+Exit codes: 0 once stopped, 121 for bad arguments, 126 when it runs elevated, cannot listen,
+cannot write its audit or stops serving on an error.
+
 ## The daemon (M4)
 
 ```
