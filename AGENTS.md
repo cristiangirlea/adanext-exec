@@ -14,8 +14,8 @@ the decisions log; don't reopen a recorded decision.
 | Path | Holds |
 |---|---|
 | `broker/` | The public Go SDK. Its API is the project's contract: change it additively. |
-| `internal/` | Platform code (Job Objects, process groups; `tree`), redaction (`redact`), the guard's rules (`guard`), Claude Code's permission rules (`claudecode`), the output summarizer (`shape`) and its originals store (`originals`), the binary's subcommands and exit codes (`cli`), and the daemon and its messages (`daemon`). |
-| `cmd/adanext-exec/` | The binary's `main`: `run` and `check` (M3), `serve` (M4), `hook claude-code` (M6). |
+| `internal/` | Platform code (Job Objects, process groups; `tree`), redaction (`redact`), the guard's rules (`guard`), Claude Code's permission rules (`claudecode`), the output summarizer (`shape`) and its originals store (`originals`), the allowlist proxy (`egress`), the binary's subcommands and exit codes (`cli`), and the daemon and its messages (`daemon`). |
+| `cmd/adanext-exec/` | The binary's `main`: `run` and `check` (M3), `serve` (M4), `hook claude-code` (M6), `egress` (#87). |
 | `docs/` | `design.md`, `protocol.md` (what clients say to the binary and the daemon), and `claude-code.md` (installing the hook). |
 | `.claude/hooks/` | gofmt, push and hidden-character checks; their tests run in CI. |
 
@@ -49,7 +49,10 @@ pull requests must never reach the owner's machines.
   dependency would be trusted with every agent command.
 - **Fail closed.** A command the broker cannot judge, place or contain is refused, and the
   answer says why. A limit a platform cannot enforce is reported, never pretended.
-- **No network.** The daemon listens on an owner-only local socket; nothing leaves the machine.
+- **No network**, with one exception. The daemon listens on an owner-only local socket; nothing
+  leaves the machine. The exception is `egress` (#87), the allowlist proxy a caller runs in a
+  container of its own for an isolated job: it is the binary's only network code, and no other
+  subcommand may use it or open a connection.
 - **Never elevated.** The binary refuses to run as administrator or root.
 - **Tests start real processes** (the test binary re-run as a helper, `TestHelper*`), never an
   installed agent CLI, and clean up every process they start.

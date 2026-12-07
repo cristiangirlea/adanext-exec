@@ -51,6 +51,7 @@ const usage = `usage:
   adanext-exec check --json [--policy FILE | --profile NAME] < request.json
   adanext-exec serve [--slots N] [--socket PATH]
   adanext-exec hook claude-code [--policy FILE | --profile NAME] < PreToolUse.json
+  adanext-exec egress [--listen ADDR] [--audit-dir DIR] --host HOST [--host HOST...]
 
 Run "adanext-exec run -h" for the flags.
 `
@@ -85,6 +86,12 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 			return ExitCannotRun
 		}
 		return original(args[1:], stdout, stderr)
+	case "egress":
+		if isElevated() {
+			fmt.Fprintln(stderr, "adanext-exec: "+errElevated)
+			return ExitCannotRun
+		}
+		return egressCmd(ctx, args[1:], stdout, stderr)
 	case "check":
 		// check answers the refusal in its own JSON, as it answers everything else.
 		return check(args[1:], stdin, stdout, stderr)

@@ -458,7 +458,8 @@ Run did not run gets its line too, with the reason; a command whose line cannot 
 not run. The date is the start's in UTC; `DefaultAuditDir` is the user's state directory
 (`$XDG_STATE_HOME` or `~/.local/state` on Linux, `~/Library/Application Support` on macOS,
 `%LocalAppData%` on Windows) under `adanext-exec/audit`. Each line is one append, so several
-processes can share a file.
+processes can share a file. `egress` writes its connection lines to the same files, marked
+`"kind": "connection"` (`broker.Audit.Connection`).
 
 Redaction is best effort (#14). It takes out what it recognises: `NAME=value` pairs whose name
 looks secret, credential flags (also when the value is the next argument), auth headers, URL
@@ -491,6 +492,12 @@ What the audit cannot promise (#13, #14):
   later): `<state dir>/adanext-exec/daemon/daemon.sock` (`broker.DefaultSocket`), in a directory of its
   own beside the audit's.
   No TCP listener, no network.
+- The one exception is `adanext-exec egress` (#87): an allowlist proxy that a caller runs in a
+  container of its own, on an isolated job's network, so the job reaches the hosts it lists and
+  nothing else ([protocol](protocol.md#adanext-exec-egress)). It tunnels only to port 443 of
+  those hosts, only to public addresses, and writes an audit line for every connection, in the
+  same day files as commands; a tunnel it cannot audit is refused. `run`, `check`, `serve`, `hook`
+  and the daemon never open a network connection.
 - The socket's directory must be the user's own, and the daemon makes it owner-only: 0700 on
   Linux and macOS (and the socket 0600), and on Windows a protected access list for the user,
   SYSTEM and Administrators only. Go sets no access list on a Windows socket file and Windows
@@ -581,5 +588,6 @@ project's first scope.
 
 - Sandboxing (seccomp, Landlock, macOS sandbox profiles, containers). A later, separate
   component may add it; Rust may suit that part better than Go.
-- Remote execution, or any network listener.
+- Remote execution, or any network listener other than `egress`, the allowlist proxy for a
+  job's container (see Transport and trust).
 - Approving "ask" decisions from a phone (harness #38 covers the bot side).
