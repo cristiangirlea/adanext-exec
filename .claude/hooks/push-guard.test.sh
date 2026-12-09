@@ -26,7 +26,10 @@ g -C "$tmp/onfeat" checkout -q -b my-branch && g -C "$tmp/onfeat" tag v1.0 &&
   g -C "$tmp/onfeat" config alias.ship "push origin main" &&
   g -C "$tmp/onfeat" config alias.yolo "!git push --force origin my-branch" &&
   g -C "$tmp/onfeat" config alias.split '!git pu\
-sh origin main' || fail "setting up onfeat failed"
+sh origin main' &&
+  g -C "$tmp/onfeat" config alias.envship '!GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x GIT_CONFIG_VALUE_0=y git status' &&
+  g -C "$tmp/onfeat" config alias.h '!HOME=/tmp/h exec' ||
+  fail "setting up onfeat failed"
 g -C "$tmp/upmain" checkout -q -b feat && g -C "$tmp/upmain" update-ref refs/remotes/origin/main HEAD &&
   g -C "$tmp/upmain" config branch.feat.remote origin &&
   g -C "$tmp/upmain" config branch.feat.merge refs/heads/main &&
@@ -60,6 +63,61 @@ else
   mkdir "$twin" && g -C "$twin" init -q && g -C "$twin" checkout -q -b feat &&
     g -C "$twin" commit -q --allow-empty -m init || fail "setting up twin failed"
 fi
+
+# follow: on feat, with push.followTags on.
+follow=$tmp/follow
+mkdir "$follow" && g -C "$follow" init -q && g -C "$follow" checkout -q -b feat &&
+  g -C "$follow" commit -q --allow-empty -m init &&
+  g -C "$follow" remote add origin https://example.invalid/r.git &&
+  g -C "$follow" config push.followTags true || fail "setting up follow failed"
+# mapped: on feat, where remote.origin.push sends feat to main.
+mapped=$tmp/mapped
+mkdir "$mapped" && g -C "$mapped" init -q && g -C "$mapped" checkout -q -b feat &&
+  g -C "$mapped" commit -q --allow-empty -m init &&
+  g -C "$mapped" remote add origin https://example.invalid/r.git &&
+  g -C "$mapped" config remote.origin.push refs/heads/feat:refs/heads/main || fail "setting up mapped failed"
+# bare, two, odd: on feat; origin's mirror key has no value, is 2, or is not a boolean.
+for r in bare two odd; do
+  mkdir "$tmp/$r" && g -C "$tmp/$r" init -q && g -C "$tmp/$r" checkout -q -b feat &&
+    g -C "$tmp/$r" commit -q --allow-empty -m init &&
+    g -C "$tmp/$r" remote add origin https://example.invalid/r.git || fail "setting up $r failed"
+done
+printf '[remote "origin"]
+	mirror
+' >> "$tmp/bare/.git/config" &&
+  g -C "$tmp/two" config remote.origin.mirror 2 &&
+  g -C "$tmp/odd" config remote.origin.mirror maybe || fail "setting up the mirror keys failed"
+# legacy, oldbranch: on feat; a remotes/ file maps feat to main, or a branches/ file names main.
+# tracking: upmain with push.default=tracking. falsekeys: mirror and push.followTags set false.
+# badbool: push.followTags is not a boolean. dotdot, dotone: a remotes/ file named ..x or .x.
+# broken: a configuration git cannot parse, so the repository cannot be read.
+for r in legacy oldbranch falsekeys badbool dotdot dotone broken; do
+  mkdir "$tmp/$r" && g -C "$tmp/$r" init -q && g -C "$tmp/$r" checkout -q -b feat &&
+    g -C "$tmp/$r" commit -q --allow-empty -m init || fail "setting up $r failed"
+done
+mkdir -p "$tmp/legacy/.git/remotes" "$tmp/oldbranch/.git/branches" &&
+  printf 'URL: https://example.invalid/r.git
+Push: refs/heads/feat:refs/heads/main
+' > "$tmp/legacy/.git/remotes/up" &&
+  printf 'https://example.invalid/r.git#main
+' > "$tmp/oldbranch/.git/branches/up" &&
+  g -C "$tmp/falsekeys" remote add origin https://example.invalid/r.git &&
+  g -C "$tmp/falsekeys" config remote.origin.mirror false &&
+  g -C "$tmp/falsekeys" config push.followTags false &&
+  g -C "$tmp/badbool" remote add origin https://example.invalid/r.git &&
+  g -C "$tmp/badbool" config push.followTags maybe &&
+  mkdir -p "$tmp/dotdot/.git/remotes" "$tmp/dotone/.git/remotes" &&
+  printf 'Push: refs/heads/feat:refs/heads/main\n' > "$tmp/dotdot/.git/remotes/..x" &&
+  printf 'Push: refs/heads/feat:refs/heads/main\n' > "$tmp/dotone/.git/remotes/.x" &&
+  printf '[remote "origin"\n' >> "$tmp/broken/.git/config" || fail "setting up the legacy remotes failed"
+# noawk: an awk that fails, in front of the real one.
+mkdir "$tmp/noawk" && printf '#!/bin/sh\nexit 1\n' > "$tmp/noawk/awk" && chmod +x "$tmp/noawk/awk" ||
+  fail "setting up noawk failed"
+tracking=$tmp/tracking
+g clone -q "$upmain" "$tracking" &&
+  g -C "$tracking" config branch.feat.remote origin &&
+  g -C "$tracking" config branch.feat.merge refs/heads/main &&
+  g -C "$tracking" config push.default tracking || fail "setting up tracking failed"
 
 n=0
 # run WANT COMMAND [CWD [TOOL]]: COMMAND is already JSON-escaped.
@@ -117,6 +175,230 @@ refused 'git push --branches origin'
 refused 'git push --tags'
 refused 'git push origin --tags'
 refused 'git push --follow-tags origin my-branch'
+refused 'git -c push.followTags=true push origin my-branch'
+run 2 'git push origin feat' "$follow"
+run 2 'git push -u origin feat' "$follow"
+run 0 'git push --no-follow-tags origin feat' "$follow"
+run 0 'git push --no-follow-tag origin feat' "$follow"
+run 0 'git push --no-fol origin feat' "$follow"
+run 2 'git push --no-fo origin feat' "$follow"
+run 2 'git push origin feat' "$mapped"
+run 2 'git push origin HEAD' "$mapped"
+run 0 'git push origin feat:feat' "$mapped"
+run 2 'git push' "$tmp/bare"
+run 2 'git push origin' "$tmp/bare"
+run 2 'git push' "$tmp/two"
+run 2 'git push' "$tmp/odd"
+run 2 'git push --repo=origin feat' "$mapped"
+refused 'git -c remote.origin.push=refs/heads/my-branch:refs/heads/main push origin my-branch'
+run 0 'git push' "$tmp/falsekeys"
+run 0 'git push origin feat' "$tmp/falsekeys"
+run 2 'git push up feat' "$tmp/legacy"
+run 2 'git push origin feat:feat' "$tmp/legacy"
+run 2 'git push up' "$tmp/oldbranch"
+run 2 'git push origin feat' "$upmain"
+run 2 'git push origin HEAD' "$upmain"
+run 2 'git push -u origin feat' "$upmain"
+run 0 'git push origin feat:feat' "$upmain"
+run 2 'git push origin feat' "$tracking"
+# git configuration or another repository through environment variables.
+refused 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true git push'
+refused 'env GIT_CONFIG_PARAMETERS=x git push origin my-branch'
+refused 'export GIT_CONFIG_COUNT=1; git push origin my-branch'
+refused 'GIT_CONFIG_GLOBAL=/tmp/c git push origin my-branch'
+refused 'GIT_DIR=/tmp/x git push origin my-branch'
+refused 'git_work_tree=x git push origin my-branch'
+run 2 '$env:GIT_CONFIG_COUNT=1; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Set-Item env:GIT_DIR x; git push origin my-branch' "$onfeat" PowerShell
+allowed 'GIT_TRACE=1 git push origin my-branch'
+allowed 'MY_GIT_DIR=1 git push origin my-branch'
+refused 'GIT_DIR=/tmp/x git status'
+refused 'GIT_CONF\\\nIG_COUNT=1 GIT_CONF\\\nIG_KEY_0=remote.origin.mirror GIT_CONF\\\nIG_VALUE_0=true git push'
+refused 'env GIT_\"DIR\"=/tmp/x git push origin my-branch'
+refused "env GIT_'DIR'=/tmp/x git push origin my-branch"
+refused 'GIT_DIR=/tmp/x git st'
+run 2 '$env:GIT_`DIR=\"x\"; git push origin my-branch' "$onfeat" PowerShell
+allowed 'git log --merges'
+allowed 'GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=t git push origin my-branch'
+# A name built at run time leaves a fragment; a join must not glue a comment onto the next line.
+refused 'suffix=DIR; export \"GIT_$suffix=/tmp/x\"; git push origin my-branch'
+refused 'printf -v \"GIT_D${x}\" y; git push origin my-branch'
+run 2 '[Environment]::SetEnvironmentVariable(\"GIT_\" + \"DIR\", \"x\"); git push origin my-branch' "$onfeat" PowerShell
+refused 'git status # a\\\nGIT_DIR=/tmp/x git push origin my-branch'
+refused 'printf %s path\\\\\nGIT_DIR=/tmp/x git push origin my-branch'
+refused 'GIT_DIR=/tmp/x git push origin my-branch # \\'
+# The home directory holds the global configuration.
+refused 'HOME=/tmp/h git push origin my-branch'
+refused 'env XDG_CONFIG_HOME=/tmp/c git push origin my-branch'
+run 2 '$env:USERPROFILE=\"C:\\x\"; git push origin my-branch' "$onfeat" PowerShell
+refused 'export HOME; git push origin my-branch'
+refused 'printf -v HOME /tmp/h; git push origin my-branch'
+run 2 'Set-Item -Path env:HOME -Value C:\\x; git push origin my-branch' "$onfeat" PowerShell
+run 2 '[Environment]::SetEnvironmentVariable(\"home\", \"x\"); git push origin my-branch' "$onfeat" PowerShell
+refused 'home=/tmp/h git push origin my-branch'
+refused 'unset HOME; git push origin my-branch'
+refused 'read -r HOME < f; git push origin my-branch'
+refused 'set -a; : \"${XDG_CONFIG_HOME:=/tmp/c}\"; git push origin my-branch'
+run 2 '${env:HOME} = \"C:/t\"; git push origin my-branch' "$onfeat" PowerShell
+run 2 '$env:HOME += \"/t\"; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Remove-Item Env:\\HOME; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Clear-Item Env:XDG_CONFIG_HOME; git push origin my-branch' "$onfeat" PowerShell
+run 2 'New-Item -Path Env: -Name HOME -Value x; git push origin my-branch' "$onfeat" PowerShell
+refused 'env -u XDG_CONFIG_HOME git push origin my-branch'
+refused 'env --unset=HOME git push origin my-branch'
+run 2 'Set-Item -LiteralPath Environment::XDG_CONFIG_HOME -Value C:/t; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Push-Location Env:; Set-Item XDG_CONFIG_HOME C:/t; Pop-Location; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Get-Item Env:XDG_CONFIG_HOME | Set-Item -Value C:/t; git push origin my-branch' "$onfeat" PowerShell
+refused 'env -i PATH=/usr/bin -u HOME git push origin my-branch'
+# Every way to set a home variable that is not a read, with git in the command.
+refused 'HOMEDRIVE=D: git push origin my-branch'
+run 2 '$env:HOMEPATH = \"\\x\"; git push origin my-branch' "$onfeat" PowerShell
+refused 'v=HOME; export \"$v=/tmp/h\"; git push origin my-branch'
+refused 'declare -n r=HOME; r=/tmp/h; git push origin my-branch'
+refused 'mapfile -t HOME < f; git push origin my-branch'
+refused 'readarray -t XDG_CONFIG_HOME < f; git push origin my-branch'
+refused 'export {HOME,X}=/tmp/h; git push origin my-branch'
+refused '(( HOME = 0 )); git push origin my-branch'
+refused 'let \"HOME = 0\"; git push origin my-branch'
+refused '(( x-home=1 )); git push origin my-branch'
+refused '(( x-home++ )); git push origin my-branch'
+refused 'export $1HOME=/tmp/h; git push origin my-branch'
+refused 'export H\"\"OME=/tmp/h; git push origin my-branch'
+refused 'export ${x:-HOME}=/tmp/h; git push origin my-branch'
+run 2 '$env:HOME, $x = \"C:/t\", 1; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Start-Process git -ArgumentList push,origin,my-branch -Environment @{ HOME = \"C:/t\" } -Wait' "$onfeat" PowerShell
+run 2 'Set-Variable -Name env:HOME -Value C:/t; git push origin my-branch' "$onfeat" PowerShell
+# Accepted refusals: a mention that is not a read, beside git.
+refused 'git log --grep=home=pool; git push origin my-branch'
+refused 'grep -v HOME notes.txt; git push origin my-branch'
+refused 'git push origin my-branch # HOME points to the cache'
+refused 'git commit -m \"docs: unset HOME is refused\"'
+refused 'rg GIT_CONFIG_COUNT internal/'
+allowed 'git log -- lib/home.dart lib/home-screen; git push origin feat/home-screen'
+# Reads, other variables and a mention are not a change; without git, a home change is no concern.
+allowed 'echo $HOME ${HOME} ${HOME:-/tmp} && git push origin my-branch'
+allowed 'GRADLE_USER_HOME=/tmp/g ANDROID_HOME=/opt/sdk git push origin my-branch'
+allowed 'HOME=/tmp/h flutter build apk --release'
+run 0 'Write-Output $env:USERPROFILE; git push origin my-branch' "$onfeat" PowerShell
+run 0 'Get-Item env:USERPROFILE; git push origin my-branch' "$onfeat" PowerShell
+run 0 'Test-Path Env:/USERPROFILE; git push origin my-branch' "$onfeat" PowerShell
+run 0 'git diff --stat | Set-Content -LiteralPath /home/ci/diff.txt; git push origin my-branch' "$onfeat" PowerShell
+run 0 'Get-ChildItem (Join-Path $env:USERPROFILE .gradle); Set-Content -LiteralPath b.txt -Value ok; git push origin my-branch' "$onfeat" PowerShell
+allowed 'GIT_LITERAL_PATHSPECS=1 git diff -- lib/l10n'
+allowed 'git log --grep=GIT_TRACE'
+# A name in pieces that an empty expansion, a quote, an escape or cmd's ^ joins again.
+refused 'export $1GIT_CONFIG_COUNT=1 $1GIT_CONFIG_KEY_0=remote.origin.mirror $1GIT_CONFIG_VALUE_0=true; git push'
+refused 'export $e\"GIT_DIR\"=/tmp/x; git push origin my-branch'
+refused 'export G\\IT_CONFIG_COUNT=1 G\\IT_CONFIG_KEY_0=remote.origin.mirror G\\IT_CONFIG_VALUE_0=true; git push'
+refused 'env G\\IT_DIR=/tmp/x git push origin my-branch'
+refused 'export HO\\ME=/tmp/h; git push origin my-branch'
+refused 'HOME=/tmp/h g\\it push origin my-branch'
+refused 'G\\\nIT_DIR=/tmp/x git push origin my-branch'
+refused 'HO\\\nME=/tmp/h git push origin my-branch'
+refused 'export G{,}IT_CONFIG_COUNT=1 G{,}IT_CONFIG_KEY_0=remote.origin.mirror G{,}IT_CONFIG_VALUE_0=true; git push'
+refused 'export GIT_{TRACE,DIR}=/tmp/x; git push origin my-branch'
+refused 'export {HO,}ME=/tmp/h; git push origin my-branch'
+refused 'echo $GIT_DIR; git status'
+run 2 'Write-Output $env:GIT_DIR; git status' "$onfeat" PowerShell
+run 2 '$env:GIT_DIR <##> = \"x\"; git push origin my-branch' "$onfeat" PowerShell
+run 2 '$env:HOME <# c #> = \"C:/t\"; git push origin my-branch' "$onfeat" PowerShell
+run 2 'foreach ($env:HOME in \"C:/t\") { git push origin my-branch }' "$onfeat" PowerShell
+run 2 'rmdir env:HOME; git push origin my-branch' "$onfeat" PowerShell
+run 2 'rd env:HOME; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Microsoft.PowerShell.Management\\Set-Item env:HOME C:/t; git push origin my-branch' "$onfeat" PowerShell
+refused 'git envship'
+refused 'LC_ALL=x git --config-env=alias.ship=LC_ALL ship'
+refused 'git --config-env push.followTags=LC_ALL push origin my-branch'
+run 2 'git push origin feat' "$tmp/badbool"
+run 2 "git -C ../legacy push up feat" "$tmp/falsekeys"
+allowed 'ls /home && git status'
+allowed 'git add home/ src/home'
+run 0 'Get-ChildItem C:\\src\\home\\lib; git status' "$onfeat" PowerShell
+allowed 'cat .git_archival.txt docs/git_notes.md; git status'
+refused 'export G$()IT_DIR=/tmp/x; git push origin my-branch'
+refused 'export G`true`IT_DIR=/tmp/x; git push origin my-branch'
+run 2 'set -Name env:HOME -Value C:/t; git push origin my-branch' "$onfeat" PowerShell
+run 2 'clc env:HOME; git push origin my-branch' "$onfeat" PowerShell
+run 2 'New-PSDrive -Name E2 -PSProvider Environment -Root \"\"; Set-Item E2:HOME C:/t; git push origin my-branch' "$onfeat" PowerShell
+run 2 'mount E2 Environment \"\"; Set-Item E2:HOME C:/t; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Set-Item Env:/GIT_CONFIG_COUNT 1; git push origin my-branch' "$onfeat" PowerShell
+run 2 'Set-Item Env:\\GIT_DIR x; git push origin my-branch' "$onfeat" PowerShell
+run 0 'Write-Output $env:USERPROFILE, $env:APPDATA; git status' "$onfeat" PowerShell
+run 2 '$env:HOME, $x = \"C:/t\", 1; git status' "$onfeat" PowerShell
+run 2 '\"G$(($null))IT_DIR\" | Out-Null; [Environment]::SetEnvironmentVariable(\"G$(($null))IT_DIR\", \"x\"); git status' "$onfeat" PowerShell
+# A name stuck to an option, a cleared environment, more pieces, and escapes beside git.
+refused 'printf -vHOME /tmp/h; git push origin my-branch'
+refused 'env -uHOME git push origin my-branch'
+refused 'env -uXDG_CONFIG_HOME git push origin my-branch'
+refused 'env -SGIT_DIR=/tmp/x git push origin my-branch'
+refused 'env -i git push origin my-branch'
+refused 'env - PATH=/usr/bin git push origin my-branch'
+refused 'sudo -H git push origin my-branch'
+refused 'su - -c \"git push origin my-branch\"'
+allowed 'env FOO=1 git status && sudo -u ci true'
+refused 'export G$( (:) )IT_DIR=/tmp/x; git push origin my-branch'
+refused 'export H$( (:) )OME=/tmp/h; git push origin my-branch'
+refused 'export \"G\"{,}\"IT_DIR=/tmp/x\"; git push origin my-branch'
+refused 'export G${x,}IT_DIR=/tmp/x; git push origin my-branch'
+refused 'export H${x//,}OME=/tmp/h; git push origin my-branch'
+refused 'cmd /c \"set GI%PATH:~0,0%T_DIR=x&& git push origin my-branch\"'
+refused 'export $'"'"'\\x47IT_DIR=/tmp/x'"'"'; git push origin my-branch'
+refused 'export $'"'"'H\\x4fME=/tmp/h'"'"'; git push origin my-branch'
+refused 'export G{I..I}T_DIR=/tmp/x; git push origin my-branch'
+allowed 'git commit -m $'"'"'one\\ntwo'"'"''
+allowed 'for i in {1..3}; do git status; done'
+refused 'git h git push origin my-branch'
+run 2 'git push --repo=x origin my-branch' "$mapped"
+run 2 'git push --repo=x origin' "$onmain"
+run 2 'git push ..x feat' "$tmp/dotdot"
+run 2 'git push .x feat' "$tmp/dotone"
+run 2 'git push origin feat' "$tmp/broken"
+# A Go table test written through a quoted heredoc, beside git.
+allowed 'cat > c_test.go <<'"'"'EOF'"'"'\nvar a = []string{\"a\", \"b\"}\nvar b = []string{\"a\", \"b\"}\nvar c = []string{\"a\", \"b\"}\nvar d = []string{\"a\", \"b\"}\nvar e = []string{\"a\", \"b\"}\nEOF\ngit add c_test.go'
+# cmd's %...% stops at a statement, an unclosed $( keeps the rest, quoted blanks in a group count.
+refused 'a=%;HOME=/tmp/h;b=%;git push origin my-branch'
+refused 'a=%\nHOME=/tmp/h\nb=%\ngit push origin my-branch'
+refused 'git commit -m '"'"'handle a lone $( in templates'"'"' && export G$(:)IT_DIR=/tmp/x && git push origin my-branch'
+refused 'echo '"'"'$('"'"'; export H$(:)OME=/tmp/h; git push origin my-branch'
+refused 'export G{\"x y\",I}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export G{x\\ y,I}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export H{\"x y\",O}ME=/tmp/h; git push origin my-branch'
+refused 'export G${x}{I,}${x}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export G$(: \")\")IT_DIR=/tmp/x; git push origin my-branch'
+run 2 '$env:HOME,\n$x = \"C:/t\", 1; git push origin my-branch' "$onfeat" PowerShell
+run 2 '$env:HOME, <#;#> $x = \"C:/t\", 1; git push origin my-branch' "$onfeat" PowerShell
+# The markers read the joined lines too, and an escaped quote inside $'...'.
+refused 'export $\\\n'"'"'\\x47IT_DIR=/tmp/x'"'"'; git push origin my-branch'
+refused 'export G{I.\\\n.I}T_DIR=/tmp/x; git push origin my-branch'
+refused 'source /dev/stdin <<< $'"'"'x=\\'"'"'1\\'"'"'; export \\x47IT_DIR=/tmp/x'"'"'; git push origin my-branch'
+refused 'export G${x}{I..I}${x}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export G$(case a in a) ;; esac)IT_DIR=/tmp/x; git push origin my-branch'
+refused 'sudo -u ci -H git push origin my-branch'
+refused 'su ci -c \"git push origin my-branch\"'
+refused 'doas git push origin my-branch'
+refused 'env --ignore-env git push origin my-branch'
+# Ordinary Go and shell work beside git.
+allowed 'go test -run TestParse/single-digit_input ./...'
+allowed 'env CGO_ENABLED=0 go build -trimpath ./... && git status'
+allowed 'env GOFLAGS=-mod=mod go test -timeout 60s ./... && git status'
+allowed 'cat > Dockerfile <<'"'"'EOF'"'"'\nFROM golang:1.22\nENV CGO_ENABLED=0\nRUN go build -trimpath -o /app .\nEOF\ngit add Dockerfile'
+allowed 'git ls-files -z | while IFS= read -r -d $'"'"'\\0'"'"' f; do echo \"$f\"; done'
+allowed 'ls C:/git_work; git status'
+allowed 'scp host:/git_backup . && git status'
+# The check fails closed when awk cannot run.
+(PATH="$tmp/noawk:$PATH"; export PATH; run 2 'git status') || exit 1
+grep -q 'could not check' "$tmp/err" || fail "a failing awk is not reported: $(cat "$tmp/err")"
+refused 'export GI${x}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export GI${x:-}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export GI${x//a/b}T_DIR=/tmp/x; git push origin my-branch'
+refused 'export ${x:-GIT_DIR}=/tmp/x; git push origin my-branch'
+refused 'cmd /c \"set GI^T_DIR=x&& git push origin my-branch\"'
+refused 'cmd /c \"set GI%x%T_DIR=x&& git push origin my-branch\"'
+run 2 '[Environment]::SetEnvironmentVariable(\"$e`GIT_DIR\", \"x\"); git push origin my-branch' "$onfeat" PowerShell
+# Settings whose value is a command can run a push of their own.
+refused 'GIT_EDITOR=\"git push origin main;:\" git commit --allow-empty'
+refused 'GIT_PAGER=cat git log'
+refused 'GIT_SSH_COMMAND=ssh git fetch'
 refused 'git push origin tag v1.0'
 refused 'git push origin refs/tags/v1.0'
 refused 'git push origin v1.0'
@@ -135,7 +417,7 @@ refused 'git push' "$detached"
 # Deleting is let through only for a branch the remote is known to have.
 refused 'git push origin --delete no-such-branch'
 refused 'git push up/stream --delete old-feature'
-refused 'git push --repo=https://example.invalid/r.git --delete old-feature'
+refused 'git push --repo=origin https://example.invalid/r.git --delete old-feature'
 refused 'git push --force-with-lease origin my-branch'
 refused 'git push --force-with-lease=my-branch:abc origin my-branch'
 refused 'git push --force-if-includes origin my-branch'
