@@ -90,6 +90,32 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-08: #89 (PR #91). The push guard refuses what it cannot follow. git reads its
+  configuration and repository from `GIT_` variables and its global file from `HOME`, `HOMEDRIVE`,
+  `HOMEPATH`, `USERPROFILE` and `XDG_CONFIG_HOME`, while the guard asks git with its own
+  environment. So a command is refused when it names a `GIT_` variable, even to read it, other
+  than a few that can neither redirect git nor run a command (`GIT_TRACE*`, `GIT_TERMINAL_PROMPT`,
+  the author and committer ones, ...), or when it runs git or gh and names a home variable other
+  than to read it: `$HOME`, `${HOME...}`, `$env:HOME` that no assignment or `foreach` binds, cmd's
+  `%HOME%`, a path (`/home`, `home/`), or a name joined into a longer word (`env:HOME`,
+  `feat/home-screen`) that no assignment follows. The command is read with expansions, command
+  substitutions, quotes, escapes, line joins and brace groups taken out, so a name in pieces
+  (`G\IT_DIR`, `G{,}IT_DIR`, `G$( (:) )IT_DIR`, `$1HOME`) is whole. Also refused beside git: a home
+  name stuck to an option (`printf -vHOME`, `env -uHOME`), a cleared or replaced environment
+  (`env -i`, `sudo -H`, `su`, `doas`, `runuser`), and, decided by the owner, spellings the hook does
+  not decode (`$'\x47...'` escapes, a `{a..b}` sequence next to a word, `case` inside `$( )`).
+  `git --config-env` is refused. A push is refused with push.followTags on (unless
+  `--no-follow-tags`); when `remote.<name>.push` or
+  push.default=upstream decides where it goes (`--repo` counts only without a positional
+  repository, as in git); when the repository has a remote of git's older form (a file in
+  `.git/remotes/` or `.git/branches/`); when a mirror key is true in any spelling git accepts; and
+  when git cannot read one of these settings. Accepted false refusals: any mention of such a `GIT_`
+  name (`rg GIT_CONFIG_COUNT`, `echo $GIT_DIR`, `GIT_PAGER=cat git log`: use `git --no-pager`;
+  `GIT_EDITOR=true`: use `git -c core.editor=true`), a home name in plain text beside git (a commit
+  message: use `-F`; a comment), and the word `su` or `doas` in plain text beside git. The check
+  is an awk process per command and per `!` alias, and refuses when awk fails. A name made from a
+  variable's value or a command's output, and a script the command runs, stay beyond the hook;
+  #90 holds the gaps found on the way that were already on main.
 - 2026-12-07: #87 (PR #88). The "no network" rule gets one exception, decided by the owner:
   `adanext-exec egress`, an allowlist proxy for a job that Ada runs in a container on a network
   with no other way out. Ada offers it beside a proxy of its own, as a setting, so the gate
