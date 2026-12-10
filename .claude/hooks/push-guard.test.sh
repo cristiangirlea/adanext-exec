@@ -351,6 +351,19 @@ refused 'git h git push origin my-branch'
 run 2 'git push --repo=x origin my-branch' "$mapped"
 run 2 'git push --repo=x origin' "$onmain"
 run 2 'git push ..x feat' "$tmp/dotdot"
+# A [ in the repository's path is not a pattern that finds a sibling folder instead. Git Bash does
+# not convert a path with a [ for git, so the case runs elsewhere.
+case $(uname -s) in
+  MINGW* | MSYS* | CYGWIN*) ;;
+  *)
+    mkdir -p "$tmp/br/x/.git/remotes" "$tmp/br/[x]" && g -C "$tmp/br/[x]" init -q &&
+      g -C "$tmp/br/[x]" checkout -q -b feat && g -C "$tmp/br/[x]" commit -q --allow-empty -m init &&
+      mkdir -p "$tmp/br/[x]/.git/remotes" &&
+      printf 'Push: refs/heads/feat:refs/heads/main\n' > "$tmp/br/[x]/.git/remotes/up" ||
+      fail "setting up br failed"
+    run 2 'git push up feat' "$tmp/br/[x]"
+    ;;
+esac
 run 2 'git push .x feat' "$tmp/dotone"
 run 2 'git push origin feat' "$tmp/broken"
 # A Go table test written through a quoted heredoc, beside git.

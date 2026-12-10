@@ -852,14 +852,15 @@ check_push() {
   lp=$(git_in_dir rev-parse --path-format=absolute --git-path remotes --git-path branches) ||
     refuse "cannot read the repository this git push runs in"
   oifs=$IFS IFS=$nl
-  set +f
   for f in $lp; do
     case $f in /* | [A-Za-z]:*) ;; *) f=$dir/$f ;; esac
+    # Globbing only here, where the folder is quoted: a [ or * in its path stays literal.
+    set +f
     for e in "$f"/* "$f"/.[!.]* "$f"/..?*; do
       [ -e "$e" ] && refuse "$f holds a remote of git's older form, which can decide where git push goes"
     done
+    set -f
   done
-  set -f
   IFS=$oifs
   # push.followTags (from the repository, the user or `git -c`) pushes tags without a flag.
   if [ -z "$nofollow" ] && cfg_get --type=bool --get push.followTags && [ "$cv" = true ]; then
