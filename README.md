@@ -1,5 +1,11 @@
 # adanext-exec
 
+**Problem.** A prompt can ask an agent to follow shell rules, but it does not enforce those rules when a command actually runs.
+
+**Who it’s for.** Developers and platform teams that need explicit controls around agent-run commands.
+
+**When to use it.** Apply policies and limits at execution time and record results for review. Integrate it as a command gate where your runner supports it.
+
 **Status: built and in use by harness; AdaNext OS's side is still planned.** Built: one command
 contained (a timeout, a whole-tree kill, an output cap, an audit line), the policy, the binary's
 `run` and `check`, shared heavy-command slots (`serve`), memory ceilings, the Claude Code hook,
