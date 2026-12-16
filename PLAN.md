@@ -93,25 +93,34 @@ Newest first.
 - 2026-12-16: #90 (PR #93). The push guard reads a command without its quotes and escapes before it
   looks for a trigger word (`g''it pu''sh`), with no extra process. It refuses git, gh or a shell
   spelt around an expansion, a `$'\x..'` escape or a `{a..b}` sequence, and, when a push, tag,
-  release or merge follows, a program named by a variable or by a pattern that can match git or gh. The
-  guard reads git before the command runs, so what the command changes first counts. After a `git
-  config` write (other than keys that cannot move a push, such as `user.email`), `git remote rename`
-  or `add --mirror`, or a write to git's own files, a push is refused. After `git checkout`,
+  release or merge follows, a program named by a variable or by a pattern that can match git or gh.
+  The guard reads git before the command runs, so what the command changes first counts. After a
+  `git config` write (other than keys that cannot move a push, such as `user.email`), `git remote
+  rename` or `add --mirror`, or a write to git's own files, a push is refused. After `git checkout`,
   `switch`, `branch -m` or `symbolic-ref HEAD`, a bare push or one of `HEAD` from that repository is
   checked from the new branch and the old one, and refused when the new one cannot be told (`git
   checkout -`); of several checkouts the last one counts, so `git checkout main; git checkout -b x;
-  git push` still pushes main when `x` exists already. Checked as commands: the value of a `git -c` or
-  `git config` key and of `EDITOR`, `VISUAL`, a pager, browser or askpass variable, what `git rebase
-  --exec`, `git bisect run` and `git submodule foreach` run, an `env -S` string, and cmd's text with
-  its `^` taken out. A gh alias is checked as what it expands to, through `gh alias list` for a
-  command gh does not have, and when `gh alias set` makes it. In sh a `{...}` without a comma or `..`
-  is text, so `HEAD^{commit}:main` and `xargs -I{} git push origin {}` are read whole. Accepted false
-  refusals, each fixed by running the parts separately or naming the branch: a push, or a git command
-  git does not have, after another `git config` write; a new gh alias used in the command that sets
-  it; `git push origin {a,b}`; a push or a `gh pr merge` under `xargs`, with `-I{}` too; any mention of
-  `GH_CONFIG_DIR`; and code that only reads `.git/config` (`python -c`). Beyond the hook: gh
-  extensions, hooks and scripts a command runs, and settings written by a program that does not name
-  the file.
+  git push` still pushes main when `x` exists already. Checked as commands: the value of a `git -c`
+  or `git config` key and of `EDITOR`, `VISUAL`, a pager, browser or askpass variable, what `git
+  rebase --exec`, `git bisect run` and `git submodule foreach` run, an `env -S` string, cmd's text
+  with its `^` taken out, and what a heredoc, `echo` or `printf` gives a shell to read. A gh alias
+  is checked as what it expands to, through `gh alias list` for a command gh does not have, and when
+  `gh alias set` makes it. In sh a `{...}` without a comma or `..` is text, so `HEAD^{commit}:main`
+  and `xargs -I{} git push origin {}` are read whole. A program the guard follows (git, gh, a shell,
+  `env`, `sudo`, `cd`) with an expansion stuck to it is refused, and git or gh is also found behind
+  a program the guard does not know (`flock x git push`). A `cd` in `( )` or `$( )` ends with it.
+  Redirections are taken out where words are split, so one stuck to a word (`main>log`) or before
+  one (`git >log push`) hides nothing. The guard's own git may not fetch, as git would run a program
+  that the command's `-c` options name. Between steps the guard looks at the time, and after 10
+  seconds, or for a text over 60,000 characters with backticks, braces or backslashes, it refuses
+  what names something it guards, because a hook stopped at its 20-second limit blocks nothing.
+  Accepted false refusals, each fixed by running the parts separately or naming the branch: a push,
+  or a git command git does not have, after another `git config` write; a new gh alias used in the
+  command that sets it; `git push origin {a,b}`; a push or a `gh pr merge` under `xargs`, with
+  `-I{}` too, and `gh api` there without `-I`; a push after an `eval` that changes the directory;
+  any mention of `GH_CONFIG_DIR`; and code that only reads `.git/config` (`python -c`). Beyond the
+  hook: gh extensions, hooks and scripts a command runs, and settings written by a program that does
+  not name the file.
 - 2026-12-08: #89 (PR #91). The push guard refuses what it cannot follow. git reads its
   configuration and repository from `GIT_` variables and its global file from `HOME`, `HOMEDRIVE`,
   `HOMEPATH`, `USERPROFILE` and `XDG_CONFIG_HOME`, while the guard asks git with its own
