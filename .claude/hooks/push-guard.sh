@@ -5,10 +5,10 @@
 # the one-line reason; everything else exits 0.
 # settings.json's deny rules match spellings, so a new spelling gets through. This reads what the
 # command does, and refuses when it cannot tell. It runs under Git Bash on Windows and sh on Linux,
-# before every call, so a command without a trigger word exits before any other process starts.
-# Past that: sed for JSON escapes, tr for capitals, an awk for git and home variables in the
-# command and in each ! alias, git to resolve a push or an alias, and a subshell for the hook's body and for each shell, eval, alias and
-# heredoc whose text it checks.
+# before every call, so a command without a trigger word, read without quotes, exits before any
+# other process starts. Past that: sed for JSON escapes, tr for capitals, an awk for git and home
+# variables in the command and in each ! alias, git to resolve a push or an alias, gh to list its
+# aliases, and a subshell for the hook's body and for each text it checks as commands.
 LC_ALL=C
 export LC_ALL
 set -f
@@ -134,13 +134,14 @@ function dropsubs(s,   r, i, k, n, d, c, q) {
       else if (c == ")" && --d == 0) break
     }
     if (k > n) { r = r substr(s, 1, i + 1); s = substr(s, i + 2); continue }
-    r = r substr(s, 1, i - 1)
+    r = r substr(s, 1, i - 1) mk
     s = substr(s, k + 1)
   }
   return r s
 }
 # norm(s, early, drop, bs, keep): s with expansions, quotes and escapes taken out. keep leaves the
-# name of each expansion, for the GIT_ check, which refuses a read too.
+# name of each expansion, for the GIT_ check, which refuses a read too. mk stands where an
+# expansion was: nothing, or a mark for pieces().
 function norm(s, early, drop, bs, keep,   r, m, pre, nm) {
   if (early) gsub(/`/, "", s)
   gsub(/\^/, "", s)
@@ -168,18 +169,90 @@ function norm(s, early, drop, bs, keep,   r, m, pre, nm) {
   if (keep) gsub(/\$/, " ", s)
   else {
     if (drop) {
-      gsub(/\$\{[^}]*\}?/, "", s)
+      gsub(/\$\{[^}]*\}?/, mk, s)
       s = dropsubs(s)
-      gsub(/`[^`]*`/, "", s)
+      gsub(/`[^`]*`/, mk, s)
     }
-    gsub(/\$\{[#!]?[A-Za-z0-9_]*[-:#%\/^,@+?0-9 ]*/, "", s)
-    gsub(/\$[A-Za-z_][A-Za-z0-9_]*/, "", s)
-    gsub(/\$[0-9@*#?!$-]/, "", s)
-    gsub(/%[^% \t\n;=&|]*%/, "", s)
+    gsub(/\$\{[#!]?[A-Za-z0-9_]*[-:#%\/^,@+?0-9 ]*/, mk, s)
+    gsub(/\$[A-Za-z_][A-Za-z0-9_]*/, mk, s)
+    gsub(/\$[0-9@*#?!$-]/, mk, s)
+    gsub(/%[^% \t\n;=&|]*%/, mk, s)
   }
   gsub(/\\/, bs ? "/" : "", s)
   gsub(/[$"'"'"'`{}]/, "", s)
   return s
+}
+# digits(s, n, base): the value of the digits that start s, n at most; nd is how many there are.
+function digits(s, n, base,   v, d) {
+  v = 0
+  for (nd = 0; nd < n; nd++) {
+    d = index("0123456789abcdef", tolower(substr(s, nd + 1, 1))) - 1
+    if (nd >= length(s) || d < 0 || d >= base) break
+    v = v * base + d
+  }
+  return v
+}
+# spelt(s): s with a mark where $'"'"'...'"'"' or $"..." opens, and each escape in it that spells a letter,
+# and each {a..b} of letters, turned into the (first) letter and a mark.
+function spelt(s,   r, i, c, v, k, ms, q) {
+  r = ""
+  if (index(s, "$'"'"'")) {
+    ms = mask(s)
+    while ((i = index(ms, "$'"'"'")) > 0) {
+      r = r substr(s, 1, i - 1) "\037"
+      q = 0
+      for (i += 2; (c = substr(s, i, 1)) != "" && c != "'"'"'"; i += k) {
+        if (c != "\\") { r = r c; k = 1; continue }
+        c = substr(s, i + 1, 1)
+        k = 2
+        if (c == "x") v = digits(substr(s, i + 2, 2), 2, 16)
+        else if (c == "u") v = digits(substr(s, i + 2, 4), 4, 16)
+        else if (c == "U") v = digits(substr(s, i + 2, 8), 8, 16)
+        else { v = digits(substr(s, i + 1, 3), 3, 8); k = nd ? 1 : 2 }
+        if (c == "'"'"'") q = 1
+        k += nd
+        if (v >= 65 && v <= 90 || v >= 97 && v <= 122) r = r sprintf("%c", v) "\037"
+        else r = r " "
+      }
+      s = substr(s, i + 1)
+      ms = q ? mask(s) : substr(ms, i + 1)
+    }
+    s = r s
+    r = ""
+  }
+  if (index(s, "$\"")) {
+    ms = mask(s)
+    while ((i = index(ms, "$\"")) > 0) {
+      k = index(substr(ms, i + 2), "\"")
+      if (!k) break
+      r = r substr(s, 1, i - 1) "\037" substr(s, i + 1, k + 1)
+      s = substr(s, i + k + 2)
+      ms = substr(ms, i + k + 2)
+    }
+    s = r s
+    r = ""
+  }
+  while (match(s, /\{[A-Za-z]\.\.[A-Za-z][^{} \t\n]*\}/)) {
+    r = r substr(s, 1, RSTART - 1) substr(s, RSTART + 1, 1) "\037"
+    s = substr(s, RSTART + RLENGTH)
+  }
+  return r s
+}
+# pieces(s, early): refuses git, gh or a program that runs text spelt around an expansion, an
+# escape or a sequence (g${x}it, b$1ash), which the checks that follow would not know.
+function pieces(s, early,   n, a, k, w) {
+  mk = "\037"
+  s = " " tolower(norm(spelt(s), early, 1, 0, 0)) " "
+  mk = ""
+  if (s ~ /(^|[\n;|&(])[ \t]*([^ \t\n;|&(]*\/)?(git|gh)(\.exe)?\037+[ \t\n]/) bad("the command spells git or gh beside an expansion, an escape or a sequence, which the hook does not read")
+  n = split(s, a, /[^a-z0-9_\037]+/)
+  for (k = 1; k <= n; k++) {
+    if (a[k] !~ /[a-z]\037+[a-z]/) continue
+    w = a[k]
+    gsub(/\037/, "", w)
+    if (w ~ /^(git|gh|sh|bash|dash|zsh|ksh|ash|pwsh|powershell|cmd|env|eval|exec|sudo|xargs|iex)$/)
+      bad("the command spells " w " in pieces, which the hook does not read")
+  }
 }
 # joined(t, i, j): the name from i to before j is in a path (/home, home/) or part of a longer word,
 # joined by - . / : or ~ to letters or digits (env:/HOME too), and no assignment (=, op=, ++, --,
@@ -217,7 +290,7 @@ function gitvars(t,   n, a, k, w, r) {
   gsub(/[Gg][Ii][Tt]_[A-Za-z0-9_]*[.\/]/, ".", t)
   n = split(t, a, /[^A-Za-z0-9_]+/)
   for (k = 1; k <= n; k++)
-    if (tolower(a[k]) ~ /^git_/) gitname(a[k])
+    if (tolower(a[k]) ~ /^(git_|gh_config_dir$)/) gitname(a[k])
   r = " " t
   while (match(r, /[^A-Za-z0-9_-]-[A-Za-z]+[Gg][Ii][Tt]_[A-Za-z0-9_]*/)) {
     w = substr(r, RSTART + 1, RLENGTH - 1)
@@ -228,7 +301,7 @@ function gitvars(t,   n, a, k, w, r) {
 }
 function gitname(w) {
   if (tolower(w) !~ /^git_(trace[a-z0-9_]*|terminal_prompt|(author|committer)_(name|email|date)|optional_locks|merge_autoedit|flush|advice|curl_verbose|(literal|glob|noglob|icase)_pathspecs)$/)
-    bad("the command names " w ", a variable that can change what git reads, which the hook cannot follow")
+    bad("the command names " w ", a variable that can change what git or gh reads, which the hook cannot follow")
 }
 function homevars(t,   lt, r, off, p, q) {
   lt = " " tolower(t) " "
@@ -281,6 +354,8 @@ END {
     gitvars(t[k])
     if ((" " tolower(t[k]) " ") ~ /[^a-z0-9_](git|gh)[^a-z0-9_]/) rungit = 1
   }
+  for (i = 1; i <= nv; i++)
+    for (e = 0; e <= ne; e++) pieces(v[i], e)
   if (!rungit) exit 0
   # Spellings the readings above do not decode: refused beside git rather than read.
   for (i = 1; i <= nv; i++) {
@@ -468,6 +543,75 @@ check_env() {
     *) refuse "the hook could not check the command for git and home variables" ;;
   esac
 }
+# nest FUNC ARGS: runs a check in a subshell, as the checks share their variables. A refusal
+# stands, and what the checked text changes still counts after it: chg is w (settings) or m (the
+# branch).
+nest() {
+  (
+    chg=
+    "$@"
+    case $chg in w) exit 10 ;; m) exit 11 ;; esac
+    exit 0
+  )
+  ns=$?
+  case $ns in
+    0) ;;
+    10) wrote=1 chg=w ;;
+    11) moved=$soh?$nl$moved; [ "$chg" = w ] || chg=m ;;
+    *) exit "$ns" ;;
+  esac
+}
+# as_lang LANG TEXT: checks TEXT as commands of LANG; for nest.
+as_lang() {
+  use_lang "$1"
+  case $2 in *"\$'"* | *'$"'*) check_env "$2" ;; esac
+  check_cmd "$2"
+}
+# as_cmd TEXT: for nest, checks TEXT as cmd reads it. ^ escapes the next character and goes, but in
+# quotes it stays, so a ^" is read both as a quote and as none.
+as_cmd() {
+  cq=$1
+  case $1 in *'^"'*)
+    while :; do case $cq in *'^"'*) cq=${cq%%'^"'*}${cq#*'^"'} ;; *) break ;; esac; done
+    nest as_lang cmd "$(no_caret "$cq")" ;;
+  esac
+  as_lang cmd "$(no_caret "$1")"
+}
+no_caret() {
+  IFS=^
+  set -- $1
+  IFS=
+  printf '%s' "$*"
+}
+# check_value KEY VALUE: a setting or variable whose value git or gh may run (core.editor, EDITOR,
+# a pager) is checked as commands. One word cannot push.
+check_value() {
+  lower "$1"
+  case $lc in user.* | alias.*) return 0 ;; esac
+  case $2 in *[\ \	\;\&\|\$$nl]*) nest as_lang sh "${2#!}" ;; esac
+}
+# check_vars WORDS: the program variables a simple command sets: EDITOR=..., export PAGER=...,
+# $env:EDITOR = ..., Set-Item Env:EDITOR ..., and cmd's set EDITOR=a b.
+check_vars() {
+  case "$*" in
+    *[Ee][Dd][Ii][Tt][Oo][Rr]* | *[Vv][Ii][Ss][Uu][Aa][Ll]* | *[Pp][Aa][Gg][Ee][Rr]* | *[Bb][Rr][Oo][Ww][Ss][Ee][Rr]* | \
+      *[Aa][Ss][Kk][Pp][Aa][Ss][Ss]* | *[Ll][Ee][Ss][Ss][Oo][Pp][Ee][Nn]*) ;;
+    *) return 0 ;;
+  esac
+  while [ $# -gt 0 ]; do
+    t=$1
+    shift
+    case ${t%%=*} in
+      *[Ee][Dd][Ii][Tt][Oo][Rr] | *[Vv][Ii][Ss][Uu][Aa][Ll] | *[Pp][Aa][Gg][Ee][Rr] | *[Bb][Rr][Oo][Ww][Ss][Ee][Rr] | \
+        *[Aa][Ss][Kk][Pp][Aa][Ss][Ss] | *[Ll][Ee][Ss][Ss][Oo][Pp][Ee][Nn]) ;;
+      *) continue ;;
+    esac
+    case $t in
+      *=*) if [ "$lang" = cmd ]; then check_value x "${t#*=} $*"; else check_value x "${t#*=}"; fi ;;
+      *[Ee][Nn][Vv]:*) for t; do check_value x "$t"; done ;;
+    esac
+  done
+}
 current_branch() {
   b=$(git_in_dir rev-parse --abbrev-ref HEAD) && [ -n "$b" ] && [ "$b" != HEAD ] && printf '%s' "$b"
 }
@@ -505,8 +649,8 @@ check_cmd() {
         elif [ "$ch$lang" = '`sh' ]; then
           case $md$stk in
             o[OD]*) check_part "$cur"; sub_end ;;
-            o*) backtick_open; cur="$cur \$"; sub_start O ;;
-            *) backtick_open; cur="$cur \$"; sub_start D ;;
+            o*) backtick_open; cur="$cur\$"; sub_start O ;;
+            *) backtick_open; cur="$cur\$"; sub_start D ;;
           esac
         else
           cur=$cur$ch
@@ -532,6 +676,7 @@ check_cmd() {
           sh\<\<*) cur=$cur'<<' cs=${cs#??} ;; # <<<, a here-string
           sh\<*) cs=${cs#?}; cur=$cur'<'; case $stk in a*) ;; *) heredoc_start ;; esac ;;
         esac ;;
+      o\{) brace ;;
       o"$nl") check_part "$cur"; cur=; heredoc_skip ;;
       *) check_part "$cur"; cur= ;;
     esac
@@ -540,6 +685,50 @@ check_cmd() {
   check_part "$cur"
   while [ -n "$stk" ]; do sub_end; check_part "$cur"; done
   return 0
+}
+# brace: after a { outside quotes. ${...} is part of the word around it and leaves its $. In sh a {
+# starts a group only as a word of its own where a command starts. {a,b} and {a..b} leave a $, as
+# what they add cannot be seen, and are also read as the words they make, as they can name the program;
+# any other {...} is text (HEAD^{commit}, xargs's {}). Elsewhere a { starts a command.
+brace() {
+  bb=
+  case $cs in *\}*) bb=${cs%%\}*} ;; esac
+  case $cur$lang in
+    *'$sh' | *'$ps')
+      case $bb in
+        '' | *[\$\(\`\"\'\\\{$nl]*) ;;
+        *)
+          # ${x:-git push} runs its words when it is the program.
+          case $bb in *[-+=]*\ *) nest as_lang "$lang" "${bb#*[-+=]}" ;; esac
+          cs=${cs#*\}}
+          return ;;
+      esac ;;
+    *sh)
+      case $cur in
+        *[!\ \	]*) ;;
+        *) case $cs in '' | [\ \	$nl]*) cur=; return ;; esac ;;
+      esac
+      case $cs in
+        *\}*)
+          case $bb in
+            *[\$\(\)\`\"\'\\\{\ \	\;\&\|\<\>$nl]*) ;;
+            *,* | *..*)
+              cs=${cs#*\}}
+              case $cur in
+                *[!\ \	]*)
+                  case $cur in *[\ \	]) nest check_part "$cur$bb" ;; esac
+                  cur=$cur\$ ;;
+                *) cur=$cur$bb ;;
+              esac
+              return ;;
+            *) cs=${cs#*\}} cur="$cur{$bb}"; return ;;
+          esac ;;
+      esac
+      # A group the hook does not read ({a,"b c"}) hides what it adds.
+      case $cur in *[!\ \	]*) cur=$cur\$ ;; esac ;;
+  esac
+  check_part "$cur"
+  cur=
 }
 # backtick_open: inside backticks the shell first halves every run of backslashes, even in single
 # quotes, and shells differ on what the rest does to a newline. Any such run after this point is refused.
@@ -625,7 +814,7 @@ heredoc_skip() {
       fi
       hbody=$hbody$hl$nl
     done
-    case $hq$hbody in u*'$('* | u*'`'*) (check_cmd "$hbody") || exit $? ;; esac
+    case $hq$hbody in u*'$('* | u*'`'*) nest check_cmd "$hbody" ;; esac
   done
 }
 # sub_start MODE: a substitution or a group begins; MODE (o, d, or O, D for backticks) is the mode to
@@ -641,6 +830,19 @@ sub_end() {
   case $top in [oOa]*) md=o ;; *) md=d ;; esac
 }
 
+# names_ours WORD: WORD starts with a variable, or is a pattern or a word with a variable in it that
+# can come out as git or gh (g?t, gi$x), as a program's name.
+names_ours() {
+  case $1 in '$'*) return 0 ;; '[[' | '[') return 1 ;; esac
+  np=${1##*/}
+  case $np in
+    [Gg]\$* | [Gg][Ii]\$* | [Gg][Ii][Tt]\$* | [Gg][Hh]\$*) return 0 ;;
+    *'$'*) return 1 ;;
+    *[\*\?\[]*) [ "$lang" = sh ] || return 1; case git in $np) return 0 ;; esac; case gh in $np) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
 # check_part TEXT: one simple command, in words. Wrappers (env, sudo, xargs, Start-Process...) are
 # taken off to reach the program; the code a shell or eval is given (bash -c, powershell -Command,
 # cmd /c, Invoke-Expression...) is checked as commands.
@@ -650,24 +852,33 @@ check_part() {
   set -- $wl
   IFS=' '
   fromstdin=0 gopts=
+  check_vars "$@"
   while [ $# -gt 0 ]; do
-    case $1 in
-      '') shift; continue ;;
-      '$'*)
+    case $lang$1 in
+      ps\$* | ps\[*\]\$*)
         # PowerShell: $x = <command> runs the command.
         case ${2-} in
           =) shift 2; continue ;;
           =*) w=${2#=}; shift 2; set -- "$w" "$@"; continue ;;
         esac
-        case $1 in *=?*) w=${1#*=}; shift; set -- "$w" "$@"; continue ;; *=) shift; continue ;; esac
-        # A variable names the program: refuse when what follows reads like one of ours.
-        for t; do
-          lower "$t"
-          case $lc in push | tag | release | merge) refuse "a variable names the program in: $*" ;; esac
-        done
-        return 0 ;;
-      *=*) shift; continue ;; # NAME=value before a command
+        case $1 in *=?*) w=${1#*=}; shift; set -- "$w" "$@"; continue ;; *=) shift; continue ;; esac ;;
     esac
+    case $1 in
+      '') shift; continue ;;
+      *=*) shift; continue ;; # NAME=value before a command; env $1X=y too
+    esac
+    if names_ours "$1"; then
+      # A variable or a pattern names the program: refuse when what follows reads like one of
+      # ours, and check what it is given as a shell would be ($SHELL -c '...').
+      w=
+      for t; do
+        case $w in -[Cc] | -[a-z]*c | -[Cc][Oo][Mm][Mm][Aa][Nn][Dd]) nest as_lang "$lang" "$t" ;; esac
+        w=$t
+        lower "$t"
+        case $lc in push | tag | release | merge) refuse "a variable or a pattern names the program in: $*" ;; esac
+      done
+      return 0
+    fi
     prog "$1"
     case $w in
       then | do | else | elif | if | while | until) shift; continue ;; # a keyword before a command
@@ -683,6 +894,15 @@ check_part() {
             t="$*"; IFS=" 	,"; set -- $t; IFS=' ' ;;
         esac
         while [ $# -gt 0 ]; do
+          # env -S splits a string into the words it runs.
+          case $w$1 in
+            env--s*=* | env-S?* | env-[iv0]*S?*)
+              case $1 in --*) t=${1#*=} ;; *) t=${1#*S} ;; esac
+              shift
+              nest as_lang sh "env $t $*"
+              return 0 ;;
+            env--s* | env-S | env-[iv0]*S) shift; nest as_lang sh "env $*"; return 0 ;;
+          esac
           case $1 in
             -u | -g | -C | -n | -L | -P | -d | -E | -s | -a | -k | -I) shift; [ $# -gt 0 ] && shift ;;
             '' | -*) shift ;;
@@ -691,8 +911,8 @@ check_part() {
         done
         [ "$w" = timeout ] && [ $# -gt 0 ] && shift # the duration
         case $w in
-          eval) (use_lang sh; check_cmd "$*") || exit $?; return 0 ;;
-          iex | invoke-expression) (use_lang ps; check_cmd "$*") || exit $?; return 0 ;;
+          eval) nest as_lang sh "$*"; return 0 ;;
+          iex | invoke-expression) nest as_lang ps "$*"; return 0 ;;
         esac
         continue ;;
       bash | sh | zsh | dash | ksh | ash | mksh | powershell | pwsh | cmd)
@@ -717,8 +937,11 @@ check_part() {
           *[\ \	\;\&\|$nl]*) ;;
           *.sh | *.bash | *.ps1 | *.bat | *.cmd) return 0 ;; # a script file: not read
         esac
-        case $sh in powershell | pwsh) l=ps ;; cmd) l=cmd ;; *) l=sh ;; esac
-        (use_lang $l; check_cmd "$*") || exit $?
+        case $sh in
+          powershell | pwsh) nest as_lang ps "$*" ;;
+          cmd) nest as_cmd "$*" ;;
+          *) nest as_lang sh "$*" ;;
+        esac
         return 0 ;;
     esac
     break
@@ -729,6 +952,7 @@ check_part() {
     gh) shift; check_gh "$@"; return ;;
     cd | chdir | pushd | set-location | sl | push-location) shift; change_dir "$@"; return ;;
   esac
+  git_files "$w" "$@"
   # A path to git or gh further on is the program, as in & "C:\Program Files\Git\cmd\git.exe" push.
   while [ $# -gt 0 ]; do
     case $1 in
@@ -738,6 +962,39 @@ check_part() {
         shift; check_gh "$@"; return ;;
     esac
     shift
+  done
+}
+
+# git_files PROGRAM WORDS: a program that names one of git's own settings files writes it, unless it is
+# one that only reads or the file is its input. A redirection into one always writes.
+git_files() {
+  gr=1 gp=
+  case $1 in
+    awk | gawk | mawk) for t; do case $t in inplace | -iinplace | --include=inplace) gr= ;; esac; done ;;
+    cat | type | get-content | gc | less | more | head | tail | grep | egrep | rg | select-string | sls | ls | dir | \
+      stat | wc | diff | cmp | sort | cut | jq | test | '[' | '[[' | file | find | echo | printf | write-output | \
+      bat | md5sum | sha256sum | test-path | realpath | readlink) ;;
+    sed) for t; do case $t in -i* | -[!-]*i* | --in-place*) gr= ;; esac; done ;;
+    *) gr= ;;
+  esac
+  shift
+  for t; do
+    case ${t##*[\<\>]} in
+      *.gitconfig | *.git[/\\]config | *.git[/\\]config.worktree | *[/\\]gitconfig | *.config[/\\]git[/\\]config | \
+        *.git[/\\][Hh][Ee][Aa][Dd] | *.git[/\\]remotes[/\\]* | *.git[/\\]branches[/\\]*)
+        case $gp'|'$t in
+          *'>|'* | *'|'*'>'*) wrote=1 chg=w ;;
+          *'<|'* | *'|'*'<'*) ;;
+          *) [ -n "$gr" ] || wrote=1 chg=w ;;
+        esac ;;
+    esac
+    # Code given to an interpreter names the file inside a word: python -c "open('.git/config', 'a')".
+    [ -n "$gr" ] || case $t in
+      *.gitconfig[!A-Za-z0-9._/-]* | *.git[/\\]config[!A-Za-z0-9._/-]* | *.config[/\\]git[/\\]config[!A-Za-z0-9._/-]* | \
+        *.git[/\\][Hh][Ee][Aa][Dd][!A-Za-z0-9._/-]* | *.git[/\\]remotes[/\\]* | *.git[/\\]branches[/\\]*)
+        wrote=1 chg=w ;;
+    esac
+    gp=$t
   done
 }
 
@@ -760,6 +1017,7 @@ check_git() {
       -C | -c | --git-dir | --work-tree | --namespace | --attr-source)
         [ $# -ge 2 ] || return 0
         gopts=$gopts$1$soh$2$soh
+        [ "$1" = -c ] && check_value "${2%%=*}" "${2#*=}"
         shift 2 ;;
       --*=* | --bare) gopts=$gopts$1$soh; shift ;;
       '' | -*) shift ;;
@@ -774,30 +1032,193 @@ check_git() {
     *'$'* | *%*) refuse "a variable names the git command" ;;
     push) check_push "$@" ;;
     tag) refuse "git tag: tags are the owner's" ;;
-    # Built-in commands: git never lets an alias replace one.
-    add | am | apply | bisect | blame | branch | checkout | cherry-pick | clean | clone | commit | config | \
-      describe | diff | fetch | grep | init | log | ls-files | ls-remote | merge | merge-base | mv | pull | \
-      rebase | reflog | remote | reset | restore | rev-list | rev-parse | revert | rm | show | show-ref | \
-      stash | status | switch | symbolic-ref | update-ref | worktree | cat-file | for-each-ref | \
-      format-patch | help | version | submodule | shortlog | ls-tree | check-ignore | gc | notes) ;;
+    config) check_config "$@" ;;
+    remote) check_remote "$@" ;;
+    checkout | switch | branch | symbolic-ref) check_move "$sub" "$@" ;;
+    rebase | bisect | submodule) check_runs "$sub" "$@" ;;
+    # Built-in commands: git never lets an alias replace one. Those that some gits lack (gui,
+    # send-email, refs) are not here, as an alias runs then.
+    add | am | annotate | apply | archive | blame | bugreport | bundle | cat-file | check-attr | \
+      check-ignore | check-mailmap | check-ref-format | checkout-index | cherry | cherry-pick | clean | \
+      clone | column | commit | commit-graph | commit-tree | count-objects | credential | describe | diagnose | \
+      diff | diff-files | diff-index | diff-tree | difftool | fast-export | fast-import | fetch | fetch-pack | \
+      filter-branch | fmt-merge-msg | for-each-ref | for-each-repo | format-patch | fsck | gc | grep | \
+      hash-object | help | hook | index-pack | init | interpret-trailers | log | ls-files | ls-remote | \
+      ls-tree | mailinfo | mailsplit | maintenance | merge | merge-base | merge-file | merge-index | merge-tree | \
+      mergetool | mktree | multi-pack-index | mv | name-rev | notes | pack-objects | pack-refs | patch-id | prune | \
+      prune-packed | pull | range-diff | read-tree | reflog | repack | replace | request-pull | \
+      rerere | reset | restore | rev-list | rev-parse | revert | rm | shortlog | show | show-branch | \
+      show-index | show-ref | sparse-checkout | stage | stash | status | stripspace | unpack-file | \
+      unpack-objects | update-index | update-ref | update-server-info | var | verify-commit | verify-pack | \
+      verify-tag | version | whatchanged | worktree | write-tree) ;;
     *) check_alias "$sub" "$@" ;;
   esac
 }
 
+# check_config ARGS: git config, when it writes. The guard reads git's settings before the command
+# runs, so a push after a write is refused, unless the key is one that cannot move it. A value
+# that git may run is checked as commands.
+check_config() {
+  ck= cval= cn=0 cact=
+  while [ $# -gt 0 ]; do
+    t=$1
+    shift
+    case $cn$t in
+      ?--get* | ?--list | ?-l | ?--show* | 0get | 0list) return 0 ;;
+      ?--edit | ?-e | 0edit | ?--unset* | ?--add | ?--replace-all | ?--re* | 0set | 0unset | 0remove-section | 0rename-section)
+        cact=1 ;;
+      ?-f | ?--file | ?--type | ?--default | ?--comment | ?--value | ?--url) [ $# -gt 0 ] && shift ;;
+      ?*'>' | ?*'<') [ $# -gt 0 ] && shift ;;
+      ? | ?-* | ?*'>'* | ?*'<'*) ;;
+      *)
+        cn=$((cn + 1))
+        case $cn in 1) ck=$t ;; 2) cval=$t ;; esac ;;
+    esac
+  done
+  [ -n "$cact" ] || [ "$cn" -ge 2 ] || return 0
+  check_value "$ck" "$cval"
+  lower "$ck"
+  case $lc in
+    user.name | user.email | user.signingkey | commit.gpgsign | commit.template | pull.rebase | pull.ff | \
+      init.defaultbranch | fetch.prune | rerere.enabled | color.* | core.autocrlf | core.eol | core.longpaths | \
+      core.filemode | core.ignorecase) ;;
+    *) wrote=1 chg=w ;;
+  esac
+}
+# check_remote ARGS: git remote add --mirror and git remote rename write settings a push follows.
+check_remote() {
+  while [ $# -gt 0 ]; do
+    case $1 in rename | --m*) wrote=1 chg=w ;; esac
+    shift
+  done
+}
+# check_move SUB ARGS: adds to moved the branch git checkout, switch, branch -m or symbolic-ref HEAD
+# leaves checked out, or to ? when that cannot be told. The push after it may run from there, or
+# from the branch of now if the command failed, so both are checked; of several, the last one counts.
+check_move() {
+  ms=$1 mb= mt=
+  shift
+  mn=$#
+  while [ "$mn" -gt 0 ]; do
+    t=$1 mn=$((mn - 1))
+    shift
+    case $t in
+      *'>' | *'<') [ "$mn" -gt 0 ] && { shift; mn=$((mn - 1)); } ;;
+      *'>'* | *'<'*) ;;
+      *) set -- "$@" "$t" ;;
+    esac
+  done
+  case $ms in
+    branch)
+      for t; do
+        case $t in -m | -M | --move) mt=1 ;; -*) ;; *) mb=$t ;; esac
+      done
+      [ -n "$mt" ] || return 0 ;;
+    symbolic-ref)
+      mt=
+      for t; do case $t in -*) ;; HEAD) mt=1 ;; *) [ -n "$mt" ] && mb=$t ;; esac; done ;;
+    *)
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --create=* | --force-create=* | --orphan=*) mb=${1#*=}; break ;;
+          -[bBcC] | -[!-]*[bBcC] | --create | --force-create | --orphan) mb=${2-?}; break ;;
+          -[bBcC]?*) mb=${1#-?}; break ;;
+          -d | --detach | -) mb='?'; break ;;
+          -t | --track*) mt=1; shift ;;
+          --) [ "$ms" = switch ] || return 0; shift ;;
+          '' | -*) shift ;;
+          *)
+            # git checkout main -- file takes the file and stays on the branch.
+            case $#$ms${2-} in
+              2checkout-- | 1checkout | *checkout-[!-]* | *checkout--?* | *switch*) ;;
+              *) return 0 ;;
+            esac
+            mb=$1
+            [ -z "$mt" ] || mb=${mb#*/}
+            break ;;
+        esac
+      done ;;
+  esac
+  [ -n "$mb" ] || return 0
+  case $mb in *'$'* | *%* | *'@{'*) mb='?' ;; esac
+  lower "${mb#refs/heads/}"
+  moved=$(git_in_dir rev-parse --absolute-git-dir)$soh$lc$nl$moved
+  [ "$chg" = w ] || chg=m
+}
+# last_move: sets mb to the branch an earlier part of the command left checked out in this
+# repository, or to nothing. moved is a line for each move, newest first; one without a repository
+# counts for all.
+last_move() {
+  mb=
+  [ -n "$moved" ] || return 0
+  mr=$(git_in_dir rev-parse --absolute-git-dir)
+  ml=$moved
+  while [ -n "$ml" ]; do
+    mt=${ml%%"$nl"*} ml=${ml#*"$nl"}
+    case $mt in
+      "$soh"* | "$mr$soh"*) mb=${mt#*"$soh"}; return 0 ;;
+      *) [ -n "$mr" ] || { mb=${mt#*"$soh"}; return 0; } ;;
+    esac
+  done
+}
+# moved_main WHAT: refuses a push of the checked-out branch once an earlier part of the command may
+# have checked out main.
+moved_main() {
+  last_move
+  case $mb in
+    main) refuse "the command checks out main before $1" ;;
+    '?') refuse "the command changes the branch before $1 in a way the hook cannot follow: name the branch" ;;
+  esac
+}
+# check_runs SUB ARGS: what git rebase --exec, git bisect run and git submodule foreach run.
+check_runs() {
+  rs=$1
+  shift
+  while [ $# -gt 0 ]; do
+    case $rs$1 in
+      rebase-x | rebase--ex*[!=]) case $1 in *=*) nest as_lang sh "${1#*=}" ;; *) nest as_lang sh "${2-}" ;; esac ;;
+      rebase-x?*) nest as_lang sh "${1#-x}" ;;
+      bisectrun) shift; nest as_lang sh "$*"; return 0 ;;
+      submoduleforeach)
+        shift
+        while [ $# -gt 0 ]; do case $1 in -*) shift ;; *) break ;; esac; done
+        nest as_lang sh "$*"
+        return 0 ;;
+    esac
+    shift
+  done
+}
+
 # check_alias NAME ARGS: a git alias is checked as what it expands to.
 check_alias() {
-  a=$(git_in_dir config --get "alias.$1") && [ -n "$a" ] || return 0
+  if ! a=$(git_in_dir config --get "alias.$1") || [ -z "$a" ]; then
+    [ -z "$wrote" ] || [ "$1" = lfs ] ||
+      refuse "the command changes git's settings, so git $1 may be an alias the hook cannot see: run them separately"
+    return 0
+  fi
   shift
   depth=$((depth + 1))
   [ "$depth" -le 5 ] || refuse "git aliases nest too deep to read"
   case $a in
-    '!'*) (use_lang sh; check_env "${a#!} $*"; check_cmd "${a#!} $*") || exit $? ;;
-    *) (IFS=' 	'; set -- $a "$@"; check_git "$@") || exit $? ;;
+    '!'*) check_env "${a#!} $*"; nest as_lang sh "${a#!} $*" ;;
+    *) alias_words "$a" "$@" ;;
   esac
+  depth=$((depth - 1))
+}
+# alias_words EXPANSION ARGS: a git alias that is a git command, here and not in a subshell, so that
+# the branch it checks out is known.
+alias_words() {
+  a=$1
+  shift
+  IFS=' 	'
+  set -- $a "$@"
+  IFS=' '
+  check_git "$@"
 }
 
 check_push() {
   [ "$fromstdin" = 1 ] && refuse "git push under xargs takes arguments the hook cannot see"
+  [ -z "$wrote" ] || refuse "the command changes git's settings before this git push: run them as separate commands"
   remote= haveremote= nrefs=0 delete= endopts= repo= nofollow=
   while [ $# -gt 0 ]; do
     t=$1
@@ -807,6 +1228,8 @@ check_push() {
       *'>' | *'<') [ $# -gt 0 ] && shift; continue ;; # a redirection and its file
       *'>'* | *'<'*) continue ;;
       *'$'* | *%*) refuse "a variable in git push ($t) hides the destination" ;;
+      *'^{}'*) ;;
+      *'{}'*) refuse "git push takes an argument ($t) the hook cannot see" ;;
     esac
     if [ -z "$endopts" ]; then
       case $t in
@@ -897,7 +1320,7 @@ check_refspec() {
       refuse "remote.$remote.push decides where git push $r goes: name the destination (src:dst)"
     lower "$src"
     case $lc in
-      head | @) src=$(current_branch) || refuse "cannot tell which branch HEAD is in git push $r" ;;
+      head | @) moved_main "git push $r"; src=$(current_branch) || refuse "cannot tell which branch HEAD is in git push $r" ;;
     esac
   fi
   full=$(git_in_dir rev-parse --symbolic-full-name "$src")
@@ -934,6 +1357,7 @@ check_deletion() {
 
 # check_bare: a git push without a refspec goes where git's configuration says; ask git.
 check_bare() {
+  moved_main "a bare git push"
   b=$(current_branch) || refuse "a bare git push from a detached or unreadable HEAD"
   lower "$b"
   [ "$lc" = main ] && refuse "git push from main pushes main"
@@ -941,6 +1365,11 @@ check_bare() {
   lower "$cv"
   case "$nl$lc$nl" in *"${nl}push.default matching$nl"*) refuse "push.default=matching pushes main too" ;; esac
   case $lc in *.push\ *) refuse "a remote.<name>.push setting decides what a bare git push sends" ;; esac
+  if [ -n "$mb" ]; then
+    case "$nl$lc$nl" in *"${nl}push.default upstream$nl"* | *"${nl}push.default tracking$nl"*)
+      refuse "push.default=upstream decides where a bare git push goes from the branch the command checks out" ;;
+    esac
+  fi
   # git reads a valueless key, yes, on and any non-zero number as true: let it normalise them,
   # and refuse when it cannot.
   if cfg_get --get-regexp '^remote\..*\.mirror$'; then
@@ -973,13 +1402,107 @@ check_gh() {
         case $1 in -R | --repo) shift; [ $# -gt 0 ] && shift ;; '' | -*) shift ;; *) break ;; esac
       done
       lower "${1-}"
-      [ "$lc" = merge ] || return 0
+      case $lc in
+        *'$'* | *%*) refuse "a variable names the gh pr command" ;;
+        merge) ;;
+        *) gh_alias pr "$@"; return ;;
+      esac
       [ "$fromstdin" = 1 ] && refuse "gh pr merge under xargs takes arguments the hook cannot see"
       for t; do
+        # A variable in an option's name, not in its value (--match-head-commit=$SHA).
+        case ${t%%=*} in *[\ \	]*) ;; --*'$'*) refuse "a variable in gh pr merge ($t) hides an option" ;; esac
         case $t in --auto | --auto=* | --admin | --admin=*) refuse "gh pr merge $t: merge through the PR by hand" ;; esac
       done ;;
     api) check_api "$@" ;;
+    alias) check_gh_alias "$@" ;;
+    browse | completion | config | copilot | help | search | status | version) ;;
+    *) gh_alias "$sub" "$@" ;;
   esac
+}
+# check_gh_alias ARGS: gh alias set checks what the alias will run; after it, or after an import,
+# an unknown gh command in the same text cannot be read.
+check_gh_alias() {
+  lower "${1-}"
+  case $lc in set | import) shift ;; *) return 0 ;; esac
+  ghwrote=1 an=0 ash= ax=
+  [ "$lc" = set ] || return 0
+  for t; do
+    case $t in
+      -s | --shell) ash='!' ;;
+      -?*) ;;
+      *) an=$((an + 1)); [ "$an" = 2 ] && ax=$t ;;
+    esac
+  done
+  gh_expand "$ash$ax"
+}
+# gh_alias CMD ARGS: a gh alias is checked as what it expands to. Its name is one word, or two below
+# a command of gh's (pr ship); gh lets none replace a command of its own, so those are not looked up.
+gh_alias() {
+  an=$1
+  shift
+  case $an in
+    attestation | auth | cache | codespace | extension | gist | gpg-key | issue | label | org | pr | project | \
+      repo | ruleset | run | secret | ssh-key | variable | workflow)
+      case ${1-} in
+        '' | -* | add | archive | cancel | check | checkout | checks | clone | close | code | comment | cp | create | \
+          delete | deploy-key | develop | diff | disable | download | edit | enable | exec | field-* | fork | \
+          gitignore | import | install | item-* | license | link | list | lock | login | logout | ls | mark-template | \
+          pin | ports | ready | refresh | reopen | remove | rename | rerun | review | revert | search | set | \
+          set-default | setup-git | ssh | status | stop | switch | sync | token | transfer | unarchive | unlink | \
+          unlock | unpin | update-branch | upgrade | verify | view | watch) return 0 ;;
+      esac
+      [ "$an" = run ] && return 0
+      an="$an $1"
+      shift ;;
+  esac
+  [ -z "${ghwrote-}" ] || refuse "gh $an may be an alias this command sets, which the hook cannot see: run them separately"
+  al=$(gh alias list 2>/dev/null)
+  oifs=$IFS IFS=$nl
+  for t in $al; do
+    IFS=$oifs
+    ak=${t%%: *} ax=${t#*: }
+    case $ak in \'*\' | \"*\") ak=${ak#?} ak=${ak%?} ;; esac
+    [ "$ak" = "$an" ] || continue
+    case $ax in
+      \'*\') ax=${ax#?} ax=${ax%?}; yaml_text "''" ;;
+      \"*\")
+        ax=${ax#?} ax=${ax%?}
+        case $ax in *\\[!\"\\]*) refuse "the gh alias $an holds an escape the hook does not read" ;; esac
+        yaml_text '\"'
+        yaml_text '\\' ;;
+      [\|\>]*) refuse "the gh alias $an has several lines, which the hook does not read" ;;
+    esac
+    depth=$((depth + 1))
+    [ "$depth" -le 5 ] || refuse "gh aliases nest too deep to read"
+    gh_expand "$ax" "$@"
+    depth=$((depth - 1))
+    return 0
+  done
+  IFS=$oifs
+}
+# yaml_text PAIR: ax with each PAIR, two characters that stand for the second, made one.
+yaml_text() {
+  ay=
+  while :; do case $ax in *"$1"*) ay=$ay${ax%%"$1"*}${1#?} ax=${ax#*"$1"} ;; *) break ;; esac; done
+  ax=$ay$ax
+}
+# gh_expand EXPANSION ARGS: checks a gh alias: a ! starts sh commands, anything else a gh command.
+gh_expand() {
+  ax=$1
+  shift
+  case $ax in
+    '!'*) check_env "${ax#!} $*"; nest as_lang sh "${ax#!} $*" ;;
+    *) nest gh_words "$ax" "$@" ;;
+  esac
+}
+gh_words() {
+  use_lang sh
+  words "$1"
+  shift
+  IFS=$soh
+  set -- $wl "$@"
+  IFS=' '
+  check_gh "$@"
 }
 
 # check_api ARGS: a call that writes (-X/--method other than GET, or fields, which make it a POST)
@@ -1011,13 +1534,20 @@ check_api() {
     if [ -n "$fields" ]; then m=post; else m=get; fi
   fi
   case $m in get | head) return 0 ;; esac
-  [ "$fromstdin" = 1 ] && refuse "gh api under xargs takes arguments the hook cannot see"
+  # Under xargs, an endpoint that already names a part of a repository (repos/o/r/actions/...) is
+  # seen, but git/ is not: what follows can be refs/tags/v1.
+  lower "${ep#/}"
+  [ "$fromstdin" = 1 ] && case $lc in
+    repos/*/*/git/*) refuse "gh api under xargs takes a git endpoint the hook cannot see" ;;
+    repos/*/*/[a-z]*/*) ;;
+    *) refuse "gh api under xargs takes arguments the hook cannot see" ;;
+  esac
   [ -n "$target$hidden" ] && refuse "gh api $m on a release or a git ref"
   return 0
 }
 
 main() {
-  depth=0 fromstdin=0 gopts=
+  depth=0 fromstdin=0 gopts= wrote= moved= chg= ghwrote=
   if [ -z "$loaded" ]; then
     case $input in *'\u'* | *'\\\n'*) refuse "the hook could not read this command, and an escape or a line join can spell anything" ;; esac
     mentions "$input" && refuse "the hook could not read this command, and it mentions a push, a tag, a release, a merge or the API"
@@ -1068,11 +1598,27 @@ main() {
 loaded=
 if json_load; then
   loaded=1
-  case $jcmd in
-    *[Gg][Ii][Tt]* | *[Gg][Hh]* | *[Pp][Uu][Ss][Hh]* | *[Tt][Aa][Gg]* | *[Rr][Ee][Ll][Ee][Aa][Ss][Ee]* | \
-      *[Mm][Ee][Rr][Gg][Ee]* | *[Pp][Ww][Ss][Hh]* | *[Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]* | *\\u* | *'\\\n'*) ;;
-    *) exit 0 ;;
-  esac
+  triggers() {
+    case $1 in
+      *[Gg][Ii][Tt]* | *[Gg][Hh]* | *[Pp][Uu][Ss][Hh]* | *[Tt][Aa][Gg]* | *[Rr][Ee][Ll][Ee][Aa][Ss][Ee]* | \
+        *[Mm][Ee][Rr][Gg][Ee]* | *[Pp][Ww][Ss][Hh]* | *[Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]* | *\\u* | *'\\\n'*) ;;
+      *) return 1 ;;
+    esac
+  }
+  if ! triggers "$jcmd"; then
+    # The shell drops quotes and escapes inside a word (g''it): split the text at them and join it
+    # again, which needs no process. An expansion, an escape or a sequence can stand inside git or gh too.
+    oifs=$IFS
+    IFS="'\"\\^"
+    set -- $jcmd
+    IFS=
+    joined="$*"
+    IFS=$oifs
+    triggers "$joined" || case $joined$nl$jcmd in
+      *[Gg][\$\`%\{]* | *[Gg][Ii][\$\`%\{]* | *\{[A-Za-z]..* | *\$\'*) ;;
+      *) exit 0 ;;
+    esac
+  fi
 fi
 # The word separator is \037, not \001: bash 3.2, macOS's sh, uses \001 internally and drops it
 # from IFS and expansions, so words never split and a git push went unseen.
