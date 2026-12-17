@@ -398,6 +398,639 @@ allowed 'cat > Dockerfile <<'"'"'EOF'"'"'\nFROM golang:1.22\nENV CGO_ENABLED=0\n
 allowed 'git ls-files -z | while IFS= read -r -d $'"'"'\\0'"'"' f; do echo \"$f\"; done'
 allowed 'ls C:/git_work; git status'
 allowed 'scp host:/git_backup . && git status'
+# gh: a stub that lists aliases, in front of any real one.
+mkdir "$tmp/ghbin" && cat > "$tmp/ghbin/gh" <<'EOG' && chmod +x "$tmp/ghbin/gh" || fail "setting up gh failed"
+#!/bin/sh
+[ "$1 $2" = "alias list" ] || exit 1
+cat <<'EOL'
+co: pr checkout
+many: |-
+    pr merge
+pr zap: pr merge --auto
+rel: release create v9
+esc: "!echo \"a\" \ngit push origin main"
+quo: '!echo ''a'' && git push origin main'
+sh1: '!git push origin main'
+ship: pr merge --auto
+EOL
+EOG
+g -C "$tmp/onfeat" config alias.co checkout || fail "setting up alias co failed"
+oldpath=$PATH
+PATH=$tmp/ghbin:$PATH; export PATH
+# Words in pieces, settings and branches changed earlier in the command, aliases of gh, and commands
+# that git, gh, env or cmd run from a value.
+refused 'g'"'"''"'"'it pu'"'"''"'"'sh origin my-branch:main'
+refused 'g\"\"it pu\"\"sh origin my-branch:main'
+refused 'g\\it pu\\sh origin my-branch:main'
+refused 'export G\"\"IT_DIR=x; g\"\"it pu\"\"sh origin my-branch'
+refused 'g${x}it pu${x}sh origin my-branch:main'
+refused 'g$1it pu$1sh origin my-branch:main'
+refused 'g$(:)it pu$(:)sh origin my-branch:main'
+refused 'g``it pu``sh origin my-branch:main'
+refused 'g{i..i}t pu{s..s}h origin my-branch:main'
+refused '$'"'"'\\x67it'"'"' $'"'"'pu\\x73h'"'"' origin my-branch:main'
+run 2 'g`it pu`sh origin my-branch:main' "$onfeat" PowerShell
+refused 'git config remote.origin.mirror true && git push'
+refused 'git config push.followTags true && git push origin my-branch'
+refused 'git config remote.origin.push refs/heads/feat:refs/heads/main && git push origin my-branch'
+refused 'bash -c '"'"'git config push.followTags true'"'"' && git push origin my-branch'
+refused 'printf x >> .git/config; git push origin my-branch'
+refused 'git checkout main && git merge feat && git push'
+refused 'git switch main; git push origin HEAD'
+refused 'git branch -M main && git push -u origin HEAD'
+refused 'git config alias.ship \"push origin main\" && git ship'
+refused 'gh rel'
+refused 'gh ship'
+refused 'gh sh1'
+refused 'gh alias set rel \"release create v9\" && gh rel'
+refused 'git -c core.editor=\"git push origin main;:\" commit --allow-empty'
+refused 'git -c core.pager=\"git push origin main\" log'
+refused 'git -c sequence.editor=\"git push origin main\" rebase -i x'
+refused 'git -c core.sshCommand=\"git push origin main\" fetch'
+refused 'env $1X=y git push origin main'
+refused 'cmd /c \"git pu^sh origin main\"'
+refused 'env -S'"'"'git push origin main'"'"''
+refused 'env -S '"'"'git push origin main'"'"''
+run 2 'git push --repo=x origin' "$onmain" Bash
+refused 'EDITOR=\"git push origin my-branch:main;:\" git commit --allow-empty'
+refused 'export VISUAL=\"git push origin my-branch:main;:\"; git commit'
+run 2 '$env:EDITOR = \"git push origin my-branch:main\"; git commit' "$onfeat" PowerShell
+refused 'GH_PAGER='"'"'git push origin main'"'"' gh pr list'
+refused 'git rebase --exec '"'"'git push origin main'"'"' x'
+refused 'git submodule foreach '"'"'git push origin main'"'"''
+refused 'git bisect run git push origin main'
+refused 'gh pr $x merge --auto'
+refused '$SHELL -c '"'"'git push origin main'"'"''
+# More spellings of the same.
+refused 'git {push,origin,feat:main}'
+refused '{git,push,origin,feat:main}'
+refused 'git push origin {feat,main}'
+refused 'git push origin my-branch:{x,main,y}'
+refused 'git push origin {m..m}ain'
+refused 'git${x} push origin main'
+refused '${x}git push origin main'
+refused '${GIT:-git} push origin main'
+refused '${x:-git push origin main}'
+refused 'gi$'"'"'t'"'"' pu$'"'"'sh'"'"' origin main'
+refused 'gi$'"'"'\\164'"'"' push origin main'
+refused '$'"'"'\\u0067it'"'"' push origin main'
+refused 'b$1ash -c '"'"'git push origin main'"'"''
+refused 'e${x}nv git push origin main'
+refused '/usr/bin/gi[t] push origin main'
+refused '/usr/bin/g?t push origin main'
+refused 'git commit -m `date` && git push origin main'
+refused 'cmd /c \"git commit -m a^\" & git push origin main\"'
+refused 'cmd /c \"echo ^\\\" & git push origin main\"'
+refused 'cmd /c \"g^it p^ush origin main\"'
+refused 'cmd /c \"set EDITOR=git push origin main&& git commit\"'
+refused 'env -iS'"'"'git push origin main'"'"''
+refused 'env --split-string='"'"'git push origin main'"'"''
+refused 'env --split-string '"'"'git push origin main'"'"''
+refused 'env -S '"'"'X=1 git push'"'"' origin main'
+refused 'eval '"'"'git config push.followTags true'"'"'; git push origin my-branch'
+refused '(git config push.followTags true); git push origin my-branch'
+refused 'x=$(git config push.default matching); git push'
+refused 'git config set push.followTags true && git push origin my-branch'
+refused 'git config --add push.followTags true && git push origin my-branch'
+refused 'git config --unset push.default && git push'
+refused 'git config --edit; git push origin my-branch'
+refused 'git -C . config push.followTags true && git push origin my-branch'
+refused 'git remote add --mirror=push up u && git push up'
+refused 'git remote rename origin up && git push up feat'
+refused 'cp evil .git/config && git push origin my-branch'
+refused 'sed -i s/a/b/ ~/.gitconfig; git push origin my-branch'
+refused 'git config alias.c '"'"'checkout main'"'"' ; git c && git push'
+refused 'git config core.editor '"'"'git push origin main;:'"'"' && git commit'
+refused 'git config core.editor '"'"'git push origin main;:'"'"''
+refused 'git checkout -t origin/main && git push'
+refused 'git checkout - && git push'
+refused 'git checkout -q main 2>/dev/null && git push'
+refused 'git checkout -B main && git push'
+refused 'git checkout main >/dev/null 2>&1; git push origin HEAD'
+refused 'git checkout main && git push origin @'
+refused 'git checkout \"$b\" && git push'
+refused 'git symbolic-ref HEAD refs/heads/main && git push'
+refused 'bash -c '"'"'git checkout main'"'"' && git push'
+refused 'gh ship 12'
+refused 'gh alias set -s t '"'"'git push origin main'"'"''
+refused 'gh alias set t '"'"'!git push origin main'"'"''
+refused 'gh alias set t '"'"'pr merge --admin'"'"''
+refused 'gh alias import a.yml && gh t'
+refused 'GH_CONFIG_DIR=/tmp/x gh t'
+refused 'git rebase -x '"'"'git push origin main'"'"' x'
+refused 'git rebase -x'"'"'git push origin main'"'"' x'
+refused 'git rebase --exec='"'"'git push origin main'"'"' x'
+run 2 'Set-Item Env:EDITOR '"'"'git push origin main'"'"'; git commit' "$onfeat" PowerShell
+run 2 '$env:PAGER='"'"'git push origin main'"'"'; git log' "$onfeat" PowerShell
+run 2 'cmd /c '"'"'git pu^sh origin main'"'"'' "$onfeat" PowerShell
+run 2 '& $git push origin main' "$onfeat" PowerShell
+run 2 'git checkout main; git push' "$onfeat" PowerShell
+refused 'gh pr zap 3'
+refused 'gh many'
+refused 'gi$\"t\" pu$\"sh\" origin main'
+# Ordinary commands beside them stay allowed.
+allowed 'git status && git diff --stat'
+allowed 'git checkout -b x origin/main && git commit -m \"a b\" && git push -u origin x'
+allowed 'git checkout -b x && git push -u origin HEAD'
+allowed 'git switch -c x && git push'
+allowed 'git checkout main -- README.md && git commit -am x && git push'
+allowed 'git checkout -- . && git push origin my-branch'
+allowed 'git checkout main && git pull origin main && git checkout -b y && git push -u origin HEAD'
+allowed 'git checkout main && git pull --ff-only; git branch -d feat'
+allowed 'git branch -m newname && git push -u origin newname'
+allowed 'git config user.email a@example.com && git commit -m x && git push origin my-branch'
+allowed 'git config --get remote.origin.url && git push origin my-branch'
+allowed 'git config user.name && git push origin my-branch'
+allowed 'git config --list 2>/dev/null | head -3; git push origin my-branch'
+allowed 'git remote add up https://example.invalid/u.git && git push origin my-branch'
+allowed 'git remote -v && git push origin my-branch'
+allowed 'cat .git/config && git push origin my-branch'
+allowed 'git -c user.name=\"Git Push Bot\" -c user.email=t@example.com commit -m x'
+allowed 'git -c core.editor=true rebase --continue'
+allowed 'git -c core.autocrlf=false diff --check'
+allowed 'git rebase --exec '"'"'go test ./...'"'"' origin/main'
+allowed 'git rebase -x \"make test\" main && git push origin my-branch'
+allowed 'git submodule update --init --recursive'
+allowed 'git submodule foreach '"'"'git status'"'"''
+allowed 'git bisect run go test ./...'
+allowed 'for f in $(git ls-files '"'"'*.go'"'"'); do gofmt -l \"$f\"; done'
+allowed 'for i in {1..3}; do git fetch origin; done'
+allowed 'git add {a,b}.go && git commit -m \"feat: {a,b}\" && git push origin my-branch'
+allowed 'mkdir -p src/{cmd,internal}/{a,b} && git add src'
+allowed 'X=${Y:-1} git log -1'
+allowed 'cd \"${DIR:-.}\" && git status'
+allowed 'cd ${DIR} && git status'
+allowed 'echo \"tag: ${TAG}\" && git status'
+allowed 'git log --format='"'"'%h %s'"'"' -3 | awk '"'"'{print $1, $2}'"'"''
+allowed 'git log --format=%H -1 | xargs -I{} echo {}'
+allowed 'git show HEAD:a.go | sed -n '"'"'1,40p'"'"' | grep -n \"func ${NAME}\"'
+allowed 'git rev-parse HEAD^{tree} HEAD~1^{commit}'
+allowed 'git diff HEAD^ HEAD -- '"'"'*.go'"'"''
+allowed 'git stash && git pull --rebase origin main && git stash pop && git push origin my-branch'
+allowed '[ -n \"$(git status --porcelain)\" ] && echo dirty'
+allowed '[[ $(git branch --show-current) == feat* ]] && echo push'
+allowed 'if [ \"$1\" = push ]; then git status; fi'
+allowed 'case $x in push) git status ;; *) echo push ;; esac'
+allowed 'case \"$a\" in *.go|*.mod) echo merge ;; esac; git status'
+allowed 'echo `git rev-parse HEAD` && git push origin my-branch'
+allowed 'echo $'"'"'a\\tb'"'"' && printf $'"'"'\\n'"'"' && git status'
+allowed 'printf $'"'"'\\x1b[31mred\\x1b[0m'"'"''
+allowed 'echo \"the flag$x and gi$y\"'
+allowed 'grep -rn '"'"'msg{'"'"' . ; echo \"log$n\"'
+allowed 'rg \"g{1,2}it\" src'
+allowed 'echo \"${PREFIX}sh\" && git status'
+allowed 'ls /opt/git${V}/bin'
+allowed 'docker run --rm -v \"$PWD:/w\" golang:1.26 sh -c '"'"'go test ./... && git status'"'"''
+allowed 'bash -c '"'"'git switch -c z'"'"' && git push origin my-branch'
+allowed 'bash -lc \"cd /tmp && git clone https://example.invalid/r.git\"'
+allowed 'EDITOR=true git commit --amend --no-edit'
+allowed 'PAGER=cat git log -3'
+allowed 'GH_PAGER= gh pr view 3'
+allowed 'PAGER='"'"'less -R'"'"' git log'
+allowed 'gh pr create --title \"feat: push guard\" --body-file b.md'
+allowed 'gh pr checks 91 --watch'
+allowed 'gh pr merge 91 --merge --match-head-commit abc'
+allowed 'gh issue list -R o/r --state open --json number,title --jq '"'"'.[]|\"\\(.number) \\(.title)\"'"'"''
+allowed 'gh run view 12 --log-failed'
+allowed 'gh search prs --author @me'
+allowed 'gh co 12'
+allowed 'gh alias list'
+allowed 'gh alias set pv '"'"'pr view'"'"' && gh pr list'
+allowed 'gh label create x --color ff0000'
+allowed 'gh project item-list 3 --owner me'
+allowed 'git lfs install && git push origin my-branch'
+allowed 'python -c '"'"'import re; print(re.sub(\"g[i]t\", \"\", \"x\"))'"'"''
+allowed 'find . -name '"'"'*.go'"'"' -exec grep -l push {} +'
+allowed 'npm run build -- --tag=${T}'
+allowed './scripts/*.sh arg; git status'
+allowed '$GO test ./... && git status'
+allowed '\"$BIN\" --version'
+allowed 'env CGO_ENABLED=0 $GO build ./... && git add .'
+allowed 'cmd /c \"dir ^& echo hi\" && git status'
+allowed 'cat > x.sh <<'"'"'EOF'"'"'\n#!/bin/sh\ngit push origin ${BRANCH}\nEOF\nchmod +x x.sh && git add x.sh'
+allowed 'gh pr comment 3 --body \"$(cat <<'"'"'EOF'"'"'\nFixed in abc: the `tag` case.\nEOF\n)\"'
+allowed 'sed -i '"'"'s/a/b/'"'"' f && git diff && git commit -am \"x\" && git push origin HEAD'
+run 0 'git status; if ($LASTEXITCODE -eq 0) { git push origin my-branch }' "$onfeat" PowerShell
+run 0 '$b = git branch --show-current; Write-Output \"on ${b}\"' "$onfeat" PowerShell
+run 0 'Get-ChildItem *.ps1 | ForEach-Object { $_.Name }; git status' "$onfeat" PowerShell
+run 0 'git log -3 | ForEach-Object { \"push $($_)\" }' "$onfeat" PowerShell
+run 0 '& \"C:\\Program Files\\Git\\cmd\\git.exe\" status' "$onfeat" PowerShell
+run 0 '$x = @{ a = 1; b = 2 }; $x.a; git status' "$onfeat" PowerShell
+run 0 '[Environment]::GetFolderPath('"'"'Desktop'"'"'); git status' "$onfeat" PowerShell
+run 0 'git commit -m @'"'"'\nfix: a {b,c}\n'"'"'@' "$onfeat" PowerShell
+run 0 'git rev-parse '"'"'HEAD^{commit}'"'"'' "$onfeat" PowerShell
+run 0 'git checkout -b x; git add a.txt; git push -u origin x' "$onfeat" PowerShell
+run 0 'gh pr view 3 --json title | ConvertFrom-Json | Select-Object title' "$onfeat" PowerShell
+# Braces, git's own files, aliases and checkouts, as the review of #90 found them.
+refused 'echo {a,'"'"'b}'"'"' ; git push origin my-branch:main'
+refused 'mkdir -p {a,\"b}\"}; git push origin main; echo \"x\"'
+refused 'env {git,push,origin,feat:main}'
+refused 'if {git,push,origin,feat:main}; then :; fi'
+refused 'sudo {git,push,origin,feat:main}'
+refused 'X=1 {git,push,origin,feat:main}'
+refused 'time {git,tag,v1}'
+refused 'env {gh,release,create,v1}'
+refused '{ git push origin main; }'
+refused 'f(){ git push origin main; }; f'
+refused 'git push origin {feat,\"main\"}'
+refused 'git branch --format='"'"'%(refname:short)'"'"' | xargs -I{} git push origin {}'
+refused 'git for-each-ref --format='"'"'%(refname:short)'"'"' refs/heads | xargs -I{} git push origin my-branch:{}'
+refused 'gh pr list --json number -q '"'"'.[].number'"'"' | xargs -I{} gh pr merge {} --admin'
+refused 'git push origin HEAD^{}:main'
+refused 'git push origin HEAD^{commit}:refs/heads/main'
+refused 'git push origin HEAD@{0}:main'
+refused 'git push origin my-branch^{commit}:refs/tags/v1'
+refused 'git checkout main -- && git push'
+refused 'git checkout @{-1} && git push'
+refused 'git -C . checkout main && git push'
+refused 'git co main && git push'
+refused 'gh esc'
+refused 'gh quo'
+refused 'gi$x push origin main'
+refused 'bash -c \"g$'"'"'\\x69'"'"'t pu$'"'"'\\x73'"'"'h origin main\"'
+refused 'printf x 2>/dev/null >.git/HEAD; git push origin my-branch'
+refused 'sed -i.bak s/a/b/ .git/config && git push origin my-branch'
+run 2 '[string]$x = '"'"'a'"'"'; git push origin main' "$onfeat" PowerShell
+refused 'git checkout main && git -C ../onmain checkout x && git push'
+refused 'git checkout main && git -C ../onmain push origin x; git push'
+refused 'git -C ../onfeat checkout main && cd ../onfeat && git push'
+allowed 'which -a git | grep '"'"'/git$'"'"' | head -1'
+allowed 'apt list --installed | grep '"'"'^git$'"'"''
+allowed 'rg '"'"'hg|git$'"'"' tools.txt'
+allowed 'brew leaves | grep -q '"'"'^gh$'"'"' && echo installed'
+allowed 'rg \"git$\" tools.txt'
+run 0 'Get-Process | Where-Object { $_.Name -match '"'"'^git$'"'"' }' "$onfeat" PowerShell
+allowed 'cat > x.sh <<'"'"'EOF'"'"'\nwhich -a git | grep '"'"'/git$'"'"' | head -1\nEOF\ngit add x.sh'
+allowed '[[ $1 == push ]] && git status'
+allowed 'if [[ \"$EVENT\" == release ]]; then git log -1; fi'
+run 0 '[string]$mode = '"'"'release'"'"'; git status' "$onfeat" PowerShell
+run 0 'git branch | ? name -eq release' "$onfeat" PowerShell
+allowed './scripts/build-$OS.sh release && git status'
+allowed './scripts/*.sh release; git status'
+allowed 'go test ./internal/git/config/... && git push origin my-branch'
+allowed 'gofmt -w internal/git/config.go && git add -A && git commit -m x && git push origin my-branch'
+allowed 'npx prettier --write docs/git/config.md && git commit -am x && git push origin my-branch'
+allowed 'cat .git/config 2>/dev/null; git push origin my-branch'
+allowed 'cat .git/config > /tmp/x; git push origin my-branch'
+allowed 'sed -n 1,20p .git/config; git push origin my-branch'
+allowed 'awk '"'"'/url/'"'"' .git/config; git push origin my-branch'
+allowed 'rm -f .git/HEAD.lock && git push origin my-branch'
+allowed 'git co -b x && git push -u origin HEAD'
+allowed 'git co x && git push'
+allowed 'git config core.sparseCheckout true && git sparse-checkout set docs'
+allowed 'git config merge.tool vimdiff && git mergetool'
+allowed 'git config remote.origin.url > /dev/null && git push origin my-branch'
+allowed 'git config remote.origin.url 2> /dev/null && git push origin my-branch'
+allowed 'gh co 1; gh co 2; gh co 3; gh co 4; gh co 5; gh co 6; gh co 7'
+allowed 'git -C ../onmain checkout main && git -C ../onmain pull && git push'
+allowed 'find . -name x | xargs -I{} cp {} /tmp && git push origin my-branch'
+allowed 'git push origin HEAD^{commit}:refs/heads/my-branch'
+allowed 'git show HEAD@{1} HEAD^{tree}'
+allowed 'f() { git status; }; f'
+allowed 'if true; then { git status; git push origin my-branch; } fi'
+refused 'git for-each-ref --format='"'"'%(refname:short)'"'"' refs/heads | xargs -I{} sh -c '"'"'git push origin {}'"'"''
+refused 'git branch | xargs -I {} bash -c \"git push origin {}\"'
+refused 'git checkout main -- 2>/dev/null && git push'
+refused 'git checkout main -- > /dev/null 2>&1 && git push'
+refused 'git checkout main > /dev/null && git push'
+refused 'git config alias.gui '"'"'push origin HEAD:main'"'"' && git gui'
+refused 'git config alias.send-email '"'"'push origin HEAD:main'"'"'; git send-email'
+refused 'python3 -c \"open('"'"'.git/config'"'"','"'"'a'"'"').write('"'"'x'"'"')\"; git push origin my-branch'
+refused 'node -e \"fs.appendFileSync('"'"'.git/config'"'"', '"'"'x'"'"')\" && git push origin my-branch'
+refused 'gawk -i inplace '"'"'{print}'"'"' .git/config && git push origin my-branch'
+refused 'gh pr merge 3 --{auto,merge}'
+refused 'x=$'"'"'a\\'"'"'b'"'"'; g$'"'"'\\x69'"'"'t push origin main'
+refused 'git$x pu$x'"'"''"'"'sh origin main'
+refused 'ls | xargs gh api -X DELETE'
+refused 'ls | xargs -I{} gh api -X DELETE repos/o/r/git/refs/heads/{}'
+refused 'ls | xargs -I{} gh api -X DELETE repos/o/r/{}'
+allowed 'git checkout main -- a.go 2>/dev/null && git push'
+allowed 'gh run list --json databaseId -q '"'"'.[].databaseId'"'"' | xargs -I{} gh api -X DELETE repos/o/r/actions/runs/{}'
+allowed 'go build -o \"$TMP/gh$EXE\" ./cmd/gh'
+allowed 'cd ~/src/git$V && ls'
+allowed 'cat > x.sh <<'"'"'EOF'"'"'\n# don'"'"'t stop\nls | grep '"'"'^git$'"'"' \nEOF\ngit add x.sh'
+allowed 'gh pr merge $N --merge --match-head-commit $SHA'
+allowed 'python3 -c \"print('"'"'internal/git/config.go'"'"')\" && git push origin my-branch'
+allowed 'git push origin HEAD^{}:refs/heads/my-branch'
+refused 'gh api repos/o/r/git/refs/tags --jq '"'"'.[].ref'"'"' | xargs -I@ gh api -X DELETE repos/o/r/git/@'
+refused 'gh api repos/o/r/git/refs/tags --jq '"'"'.[].ref'"'"' | xargs -I REF gh api -X DELETE repos/o/r/git/REF'
+refused 'gh api repos/o/r/git/refs/tags --jq '"'"'.[].ref'"'"' | xargs -I{} gh api -X DELETE repos/o/r/git/{}'
+refused 'gh pr merge 3 --{admin,merge}'
+allowed 'gh pr merge 91 --merge --match-head-commit=$SHA'
+allowed 'gh pr merge 91 --merge --delete-branch --match-head-commit=$(git rev-parse HEAD)'
+allowed 'gh pr merge 91 --repo=$REPO --merge --subject=\"Merge $TITLE\"'
+allowed 'gh pr merge 91 --merge --body \"- closes $N\"'
+# The security read of #90: text that hides the next line, expansions stuck to a program, env -S,
+# what xargs fills in, options of gh pr merge, and a cd that a subshell undoes.
+refused '# see `foo`\ngit push origin main'
+refused 'echo `date`\ngit push origin main'
+refused 'echo `date`\ngh release create v1'
+refused '# tag `v1`\ngit tag v1'
+refused '# `x`\ngh pr merge 3 --admin'
+refused 'cat > msg <<'"'"'EOF'"'"'\nfix `tag`\nEOF\ngit push origin main'
+refused 'git commit -m '"'"'use `x`'"'"'\ngit push origin main'
+run 2 'git `\npush origin main' "$onfeat" PowerShell
+run 2 '# see foo `\ngit push origin main' "$onfeat" PowerShell
+run 2 'echo ``\ngit push origin main' "$onfeat" PowerShell
+refused 'pwsh -Command '"'"'git `\npush origin main'"'"''
+refused 'env`:` git push origin main'
+refused 'env${x} git push origin main'
+refused 'bash`:` -c '"'"'git push origin main'"'"''
+refused 'bash$x -c '"'"'git push origin main'"'"''
+refused 'bash$(:) -c '"'"'git push origin main'"'"''
+refused 'sudo$x git push origin main'
+refused 'time${x} git push origin main'
+refused 'then${x} git push origin main'
+refused 'eval`:` '"'"'git push origin main'"'"''
+refused 'eval$x '"'"'git push origin main'"'"''
+refused 'echo main | xargs`:` git push origin'
+refused 'pwsh`:` -Command '"'"'git push origin main'"'"''
+refused 'cd`:` ../onmain; git push'
+refused 'cd${x} ../onmain; git push'
+refused 'env{,} git push origin main'
+refused 'env gh$x api -X POST repos/o/r/git/refs'
+refused 'env -S git -c user.name=\"O'"'"'Brien\" push origin main'
+refused 'env -S git -c \"x.y='"'"'\" push origin main'
+refused 'env -S git -c \"x.y=a #\" push origin main'
+refused 'env -S '"'"'git push'"'"' origin main'
+refused 'env -iS '"'"'PATH=/bin git push origin main'"'"''
+refused 'env --split-string='"'"'git push origin main'"'"''
+refused 'env -S '"'"'git\\_push\\_origin\\_main'"'"''
+refused 'env -S \"bash -c '"'"'git push origin main'"'"'\"'
+refused 'echo git/refs | xargs -I REF gh api -X DELETE repos/o/r/REF/tags/v1'
+refused 'echo git/refs/tags/v1 | xargs -I actions/x gh api -X DELETE repos/o/r/actions/x'
+refused 'echo git | xargs -I{} gh api -X DELETE repos/o/r/{}/tags/v1'
+refused 'echo git | xargs -I{} gh api -X DELETE repos/o/r/{}/refs/tags/v1'
+refused 'echo o/r/git | xargs -I{} gh api -X DELETE repos/{}/refs/tags/v1'
+refused 'echo releases | xargs -I{} gh api -X DELETE repos/o/r/{}/assets/5'
+refused 'echo x | xargs -I{} gh api -X DELETE repos/o/r/actions/../{}'
+refused 'echo v1 | xargs -0I{} gh api -X DELETE repos/o/r/releases/{}'
+refused 'echo v1 | xargs --replace=@ gh api -X DELETE repos/o/r/@'
+refused 'echo refs/tags/v1 | xargs -I@ sh -c '"'"'gh api -X DELETE repos/o/r/git/@'"'"''
+refused 'echo main | xargs -I@ sh -c '"'"'git push origin @'"'"''
+refused 'echo 3 | xargs -I@ sh -c '"'"'gh pr merge @ --merge'"'"''
+refused 'echo push | xargs -I@ git @ origin main'
+refused 'echo push origin main | xargs git'
+refused 'echo release | xargs -I@ gh @ create v1'
+refused 'gh pr merge 3 -{-admin,-merge}'
+refused 'gh pr merge 3 $x--admin'
+refused 'gh pr merge 3 -$x-admin'
+refused 'gh pr merge 3 \"--ad${x# }min\"'
+refused 'gh pr merge 3 --ad${x}min'
+refused 'gh pr merge 3 --body x --admin'
+refused 'flock ${LOCK} git push origin main'
+refused 'setsid ${x} git push origin main'
+refused 'retry ${N} gh release create v1'
+refused 'find . -maxdepth 0 -exec git push origin main \\;'
+refused 'flock /tmp/l bash -c '"'"'git push origin main'"'"''
+refused 'git -c alias.whatchanged='"'"'push origin main'"'"' whatchanged'
+refused 'git -c alias.hook='"'"'push origin main'"'"' hook'
+refused 'eval \"gh alias import f\"; gh zz'
+refused 'git -c user.name=A,b push origin main'
+refused 'git -C a,b/../../onmain push'
+refused 'git -C \"$D\" -c alias.zz='"'"'push origin main'"'"' zz'
+allowed '# see `foo`\ngit push origin my-branch'
+allowed 'git add `ls`\ngit commit -m x\ngit push origin my-branch'
+run 0 'git `\npush origin my-branch' "$onfeat" PowerShell
+run 0 'git add a.txt, b.txt; git commit -m x' "$onfeat" PowerShell
+allowed 'git -c user.name=A,b commit -m x && git push origin my-branch'
+allowed 'env -S '"'"'git status'"'"' && git push origin my-branch'
+allowed 'gh run list --json databaseId -q '"'"'.[].databaseId'"'"' | xargs -I{} gh api -X DELETE repos/o/r/actions/runs/{}'
+allowed 'echo 5 | xargs -I{} gh api -X DELETE \"repos/{owner}/{repo}/actions/runs/{}\"'
+allowed 'echo bug | xargs -I{} gh api -X POST repos/o/r/issues/5/labels -f '"'"'labels[]={}'"'"''
+allowed 'echo v1 | xargs -I{} gh api repos/o/r/releases/tags/{}'
+allowed 'git branch | xargs -I{} git log -1 {}'
+allowed 'ls | xargs -I@ sh -c '"'"'echo @; git status'"'"''
+allowed 'gh pr merge 91 -R$REPO --merge'
+allowed 'gh pr merge 91 --merge --match-head-commit $SHA --body \"-- $x --admin\"'
+allowed 'flock /tmp/l git push origin my-branch'
+allowed 'find . -name '"'"'*.go'"'"' -exec gofmt -l {} + && git push origin my-branch'
+allowed 'echo git push origin main'
+allowed 'for d in git push tag; do echo $d; done; git status'
+allowed 'man git push; which git gh; git status'
+allowed 'grep -rn git push docs'
+allowed './bash$x.sh; ./build-$OS.sh release; git status'
+allowed 'cd \"$D\" && git status && git log -1'
+allowed 'cd \"$D\" && git lfs pull'
+run 2 '(cd ../onfeat && make); git push' "$onmain" Bash
+run 2 'x=$(cd ../onfeat && pwd); git push' "$onmain" Bash
+run 2 'x=`cd ../onfeat; pwd`; git push' "$onmain" Bash
+refused 'eval \"cd ../onmain\"; git push'
+refused '(cd ../onmain && git push)'
+refused '(cd ../onmain; (cd ../onfeat); git push)'
+run 2 '(cd ../onmain); git push' "$onfeat" PowerShell
+run 2 'iex '"'"'cd ../onmain'"'"'; git push' "$onfeat" PowerShell
+refused 'gh api graphql -f query='"'"'mutation{updateRef(input:{refId:\"x\",oid:\"y\"}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}){clientMutationId}}'"'"''
+allowed '(cd ../onmain && git pull); git push'
+allowed 'x=$(cd ../onmain && pwd); git push'
+allowed 'bash -c '"'"'cd ../onmain && git log -1'"'"'; git push'
+allowed 'eval \"$(ssh-agent -s)\"; make'
+allowed 'eval '"'"'x=1'"'"'; git push'
+allowed 'gh api graphql -f query='"'"'mutation{addComment(input:{subjectId:\"x\",body:\"updated\"}){clientMutationId}}'"'"''
+allowed 'gh api graphql -f query='"'"'query{repository(owner:\"o\",name:\"r\"){ref(qualifiedName:\"main\"){id}}}'"'"''
+refused '{git,push,origin,\"feat:main\"}'
+refused 'env {git,push,origin,\"feat:main\"}'
+refused 'sudo {git,push,origin,\"main\"}'
+refused '{gh,release,create,\"v1\"}'
+refused '{gh,pr,merge,3,\"--admin\"}'
+refused '{git,tag,\"v1\"}'
+refused '{git,tag,$x}'
+refused '{git,-C,\"../onmain\",push}'
+refused '{bash,-c,\"git push origin main\"}'
+refused '{git,push,origin,{feat:main,feat:x}}'
+refused '{git,{push,origin},main}'
+refused 'echo {a,\"b\"}; git -c user.name=A,b push origin main'
+refused 'eval \"eval '"'"'cd ../onmain'"'"'; bash -c true\"; git push'
+run 2 'pushd ../onfeat; make; popd; git push' "$onmain" Bash
+run 2 'pushd ../onfeat && make && popd && git push' "$onmain" Bash
+refused 'popd; git push'
+refused 'pushd ../onmain; git push'
+run 2 'Push-Location ../onfeat; make; Pop-Location; git push' "$onmain" PowerShell
+allowed 'eval \"bash -c true\"; git push'
+allowed 'pushd ../onmain; git pull; popd; git push'
+allowed 'pushd ../onmain >/dev/null; git log -1; popd >/dev/null; git status'
+allowed 'echo {a,\"b\"}; git commit -m x,y && git push origin my-branch'
+allowed 'mkdir -p src/{a,\"b c\"}; git add src'
+refused '{${x}git,push,origin,main}'
+refused 'env {${x}git,push,origin,main}'
+refused '{git${x},push,origin,main}'
+refused '{${x:-git},push,origin,main}'
+refused '{gh${x},release,create,v1}'
+run 2 'pushd ../onfeat; (pushd ../onmain); popd; git push' "$onmain" Bash
+run 2 'pushd ../onfeat; x=$(pushd ../onmain); popd; git push' "$onmain" Bash
+run 2 'pushd ../onfeat; (popd); popd; git push' "$onmain" Bash
+refused 'pushd ../onmain; popd +1; git push'
+run 2 'pushd ../onfeat >/dev/null; make; popd >/dev/null; git push' "$onmain" Bash
+allowed 'pushd ../onmain >/dev/null; git pull; popd >/dev/null; git push origin my-branch'
+allowed 'pushd ../onmain > /dev/null; git pull; popd > /dev/null 2>&1; git push'
+run 0 'pushd ../onfeat; (pushd ../onmain; git log -1); git push' "$onmain" Bash
+allowed 'echo ${x}{a,b}; git commit -m a,b; git push origin my-branch'
+# A redirection takes no word with it, wherever it stands.
+run 2 'git push origin main>/dev/null 2>&1' "$onmain" Bash
+refused 'git push origin my-branch:main>/dev/null'
+refused 'git push>log origin main'
+refused 'git>log push origin main'
+refused 'git >log push origin main'
+refused '>log git push origin main'
+refused 'git push 2>&1 origin main'
+refused 'git push origin 2>&1 main'
+refused 'git push >&2 origin main'
+refused 'git push &>log origin main'
+refused 'git push >| log origin main'
+refused 'git push origin \"main\">/dev/null'
+allowed 'git push origin main2>/dev/null'
+refused 'gh pr merge 3 --admin>log'
+refused 'gh pr merge 3 2>&1 --admin'
+refused 'gh pr>log merge 3 --auto'
+refused 'gh release>log create v1'
+refused 'git tag>log v1'
+refused 'bash>log -c '"'"'git push origin main'"'"''
+refused 'sudo 2>/dev/null git push origin main'
+refused 'git push origin main > >(tee log) 2>&1'
+refused 'git push origin main<<EOF\nx\nEOF'
+refused 'bash <<< '"'"'git push origin main'"'"''
+run 2 'pushd ../onfeat >/dev/null; make; popd>/dev/null; git push' "$onmain" Bash
+refused 'gh api repos/o/r/releases>log -X DELETE'
+refused 'echo x &>log; git push origin main'
+refused 'echo x & git push origin main'
+refused 'cd>/dev/null ../onmain; git push'
+refused 'echo x>.git/config; git push origin my-branch'
+refused 'git log -1 > .git/config; git push origin my-branch'
+refused 'git push '"'"'>'"'"' x:main'
+run 2 'git push origin main>$null' "$onfeat" PowerShell
+run 2 'git push origin main *>$null' "$onfeat" PowerShell
+run 2 'git push 2>&1 origin main' "$onfeat" PowerShell
+allowed 'git push origin my-branch>/dev/null 2>&1'
+allowed 'git push origin my-branch 2>&1 | tail -3'
+allowed 'git push 2>/dev/null origin my-branch'
+allowed 'git push origin my-branch &>log'
+allowed 'git push origin my-branch >&2 && echo ok'
+run 0 'git push origin my-branch *>$null' "$onfeat" PowerShell
+run 0 'git push origin my-branch 2>&1 | Select-Object -Last 3' "$onfeat" PowerShell
+allowed 'git commit -m '"'"'a -> b'"'"' -m \"x > main\" && git push origin my-branch'
+allowed 'git config remote.origin.url>/dev/null && git push origin my-branch'
+allowed 'cat .git/config>/tmp/x; git push origin my-branch'
+allowed 'cat<.git/config; git push origin my-branch'
+allowed 'if [[ $a>b ]]; then git status; fi'
+allowed 'echo $((a>1 && b<2)); git status'
+allowed 'echo done 1>&2; git push origin my-branch'
+# A shell fed by a heredoc or a pipe, PowerShell's here-strings and block comments, and cd -.
+refused 'bash <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'sh -s <<EOF\nset -e\ngit tag v1\nEOF'
+refused 'sudo bash <<EOF\ngit push origin main\nEOF'
+refused 'wsl bash <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'cat <<EOF | sh\ngit push origin main\nEOF'
+refused 'echo \"git push origin main\" | sh'
+refused 'printf '"'"'cd .\\ngit push origin main\\n'"'"' | bash'
+refused 'printf '"'"'%s\\n'"'"' \"git tag v1\" | bash'
+run 2 '@'"'"'\nit'"'"'s\n'"'"'@ | Out-File f\ngit push origin main' "$onfeat" PowerShell
+run 2 'git commit -m @'"'"'\nit'"'"'s done\n'"'"'@\ngit push origin main' "$onfeat" PowerShell
+run 2 'git commit -m @\"\na \"b $(git push origin main)\n\"@' "$onfeat" PowerShell
+run 2 'iex @'"'"'\ngit push origin main\n'"'"'@' "$onfeat" PowerShell
+run 2 '<# block #> git push origin main' "$onfeat" PowerShell
+run 2 '<# it'"'"'s\n #>\ngit push origin main' "$onfeat" PowerShell
+run 2 'cd ../onfeat && cd - && git push' "$onmain" Bash
+refused '(cd ../onmain); cd - && git push'
+allowed 'cat <<'"'"'EOF'"'"' > notes.md\ngit push origin main\nEOF'
+allowed 'cat <<'"'"'EOF'"'"' > notes.md\ngit push origin main\nEOF\nbash -c '"'"'make'"'"''
+allowed 'bash <<'"'"'EOF'"'"'\ngit status\nEOF'
+allowed 'python3 - <<'"'"'EOF'"'"'\nprint('"'"'git push origin main'"'"')\nEOF'
+allowed 'echo \"git push origin main\" | tee notes.md'
+allowed 'echo \"git push origin main\"; bash run.sh'
+allowed 'cd ../onmain && git log -1 && cd - && git push'
+run 0 'git commit -m @'"'"'\nit'"'"'s done; git push origin main\n'"'"'@\ngit push origin my-branch' "$onfeat" PowerShell
+run 0 'git commit -m @\"\na \"b\" it'"'"'s\n\"@; git push origin my-branch' "$onfeat" PowerShell
+run 0 '<# git push origin main #> git status' "$onfeat" PowerShell
+run 2 'git commit -m '"'"'x'"'"'; git push origin main; gh pr create --body @'"'"'\nfoo\n'"'"'@' "$onfeat" PowerShell
+run 2 'git add .; git commit -m \"x\"; git push origin main; gh pr create --body @\"\nfoo\n\"@' "$onfeat" PowerShell
+run 2 'git commit -m '"'"'x'"'"'\ngit push origin main\n$b = @'"'"'\nfoo\n'"'"'@' "$onfeat" PowerShell
+run 2 'Write-Output '"'"'a'"'"'; git tag v1; $b = @'"'"'\nfoo\n'"'"'@' "$onfeat" PowerShell
+run 2 '$h = @{a='"'"'b'"'"'}; git push origin main; $c=@'"'"'\nx\n'"'"'@' "$onfeat" PowerShell
+run 2 '$b = @'"'"'\nfoo\n'"'"'@; git push origin main; $c = @'"'"'\nit'"'"'s\n'"'"'@' "$onfeat" PowerShell
+run 2 '$b = @'"'"' \nit'"'"'s\n'"'"'@\ngit push origin main' "$onfeat" PowerShell
+refused 'bash -s -- foo <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'echo \"git push origin main\" |& sh'
+run 2 'cd ../onfeat; eval \"cd ../onmain\"; cd -; git push' "$onmain" Bash
+run 0 'git commit -m '"'"'x'"'"'; git push origin my-branch; gh pr create --body @'"'"'\ngit push origin main isn'"'"'t run\n'"'"'@' "$onfeat" PowerShell
+run 0 '$b = @'"'"'\n\n'"'"'@; git push origin my-branch' "$onfeat" PowerShell
+allowed 'bash --version; cat > n.md <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+allowed 'echo \"git push origin main\" || bash'
+refused 'bash -s <<< '"'"'git push origin main'"'"''
+refused 'sudo bash -s <<< '"'"'git tag v1'"'"''
+refused 'ssh h bash -s <<< '"'"'git push origin main'"'"''
+refused 'bash -s -c '"'"'git push origin main'"'"''
+refused 'sh -s -c '"'"'git push origin main'"'"''
+refused 'cmd --version /c \"git push origin main\"'
+allowed 'bash -s <<< '"'"'git push origin my-branch'"'"''
+allowed 'curl -s https://x.invalid/i.sh | bash -s -- --tag v1'
+refused 'bash -ex <<< '"'"'git push origin main'"'"''
+refused 'bash -ex <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'echo '"'"'git push origin main'"'"' | bash -euo pipefail'
+refused 'bash -euo pipefail -s -- a b <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'bash -xs <<< '"'"'git tag v1'"'"''
+refused 'bash +x -c '"'"'git push origin main'"'"''
+refused 'bash +o posix -ec '"'"'git push origin main'"'"''
+refused 'bash -O extglob -c '"'"'git push origin main'"'"''
+refused 'bash -ceuo pipefail '"'"'git push origin main'"'"''
+run 2 'powershell -ex bypass -c \"git push origin main\"' "$onfeat" PowerShell
+allowed 'bash -ex run.sh && git push origin my-branch'
+allowed 'bash -euo pipefail -c '"'"'git push origin my-branch'"'"''
+allowed 'bash -ex script.sh <<'"'"'E'"'"'\ngit push origin my-branch\nE'
+refused 'wsl bash -x -c '"'"'git push origin main'"'"''
+refused 'wsl bash -euo pipefail <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'docker exec c /bin/bash -c '"'"'git push origin main'"'"''
+refused 'docker run --rm -i img bash <<< '"'"'git push origin main'"'"''
+refused 'ssh h sh -s <<'"'"'E'"'"'\ngit tag v1\nE'
+refused 'wsl pwsh -NoProfile -Command '"'"'git push origin main'"'"''
+refused 'wsl flock x git push origin main'
+allowed 'wsl bash -x -c '"'"'git push origin my-branch'"'"''
+allowed 'chsh -s /bin/bash; git push origin my-branch'
+allowed 'docker run --rm img bash run.sh && git push origin my-branch'
+allowed 'grep -rn bash -- '"'"'git push origin main'"'"''
+refused 'g?t push https://user:s3cret@example.invalid/r.git main'
+grep -q s3cret "$tmp/err" && fail "a refusal repeats a token from the command"
+PATH=$oldpath
+
+# The hook's own git runs no program that the command names: git would fetch the missing object
+# with uploadpack before the command is allowed.
+miss=1111111111111111111111111111111111111111
+allowed "git -c remote.p.promisor=true -c remote.p.url=$tmp/onmain -c remote.p.uploadpack='touch $tmp/mark;false' push origin $miss^0:x"
+allowed "git -c remote.p.promisor=true -c remote.p.url='ext::touch $tmp/mark' -c protocol.ext.allow=always push origin $miss^0:x"
+[ ! -e "$tmp/mark" ] || fail "the hook ran a program named in the command it checks"
+
+# gh alias list that fails, and git aliases where the directory cannot be read.
+mkdir "$tmp/badgh" && printf '#!/bin/sh\nexit 1\n' > "$tmp/badgh/gh" && chmod +x "$tmp/badgh/gh" || fail "setting up badgh failed"
+PATH=$tmp/badgh:$PATH
+refused 'gh ship 3'
+allowed 'gh pr view 3'
+PATH=$oldpath
+g -C "$tmp" config --global alias.gship 'push origin main' || fail "setting up gship failed"
+refused 'cd - && git gship'
+refused 'cd \"$D\" && git gship'
+refused 'git -C \"$D\" gship'
+: > "$tmp/gitconfig"
+
+# The hook stops at its own deadline, before the 20 seconds settings.json gives it, and refuses then
+# only what names git or gh. SECONDS is bash's clock; another sh asks date.
+mkdir "$tmp/clock" && cat > "$tmp/clock/date" <<EOF && chmod +x "$tmp/clock/date" || fail "setting up clock failed"
+#!/bin/sh
+echo x >> "$tmp/clock/n"
+echo \$((\$(wc -l < "$tmp/clock/n") * 100))
+EOF
+PATH=$tmp/clock:$PATH SECONDS=100
+export SECONDS
+refused 'git status'
+refused '$x push origin main'
+refused 'g${x}it push origin main'
+allowed 'pwsh -Command ls'
+unset SECONDS
+PATH=$oldpath
+# A text too long to read in several ways is refused unread, when it names what the guard guards.
+long=$(awk 'BEGIN { for (i = 0; i < 6100; i++) printf "a `b` {c}\\n" }')
+refused "cat > n.md <<'EOF'\\n${long}EOF\\ngit add n.md"
+refused "cat > n.md <<'EOF'\\n${long}EOF\\ng\${x}it pu\${x}sh origin main"
+allowed "cat > n.md <<'EOF'\\n${long}EOF\\npwsh -Command ls"
 # The check fails closed when awk cannot run.
 (PATH="$tmp/noawk:$PATH"; export PATH; run 2 'git status') || exit 1
 grep -q 'could not check' "$tmp/err" || fail "a failing awk is not reported: $(cat "$tmp/err")"
