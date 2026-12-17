@@ -90,6 +90,22 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-17: #94 (PR #95). Gaps reported in the repositories that carry a copy of the push guard. A
+  destination without `refs/` is read as git reads it: `heads/main` is main, `tags/x` a tag, and a
+  bare name that is a tag here is refused. A `cd` in a part of a pipeline or in a background job is
+  undone, also inside `{ }`; after a pipeline's last part the directory is unknown, as bash and zsh
+  differ, so a push there has to come first or name its directory (`git -C`). `gh api` writes are
+  also refused for a merge, `contents`, `branches`, `rulesets` and the GraphQL calls that match
+  them, and a GraphQL query from a file or the standard input, whose call the hook cannot see. From
+  adanext-map's copy: `\'` inside `$'...'` ends nothing, cmd has no `#` comment, and text reaches a
+  shell through `$SHELL`, `source /dev/stdin`, `ssh host` with or without a command, a pipeline that
+  goes on after the heredoc, and a PowerShell string. A `<<` after `$[` is refused, as it can be a
+  shift. The hook is registered with `"onFailure": "block"` (Claude Code 2.1.295 or later), since a
+  hook that cannot start or runs out of time otherwise blocks nothing. A command for `ssh` is read
+  with the directories of this machine, so a push after a `cd` there is refused unless the path
+  exists here too: run it there, or hand it over. Beyond the hook: an `if`, a loop or a `case` that
+  is itself part of a pipeline or a background job, where a `cd` in it or before it counts as done,
+  and whether the part after `&&` or `||` ran.
 - 2026-12-16: #90 (PR #93). The push guard reads a command without its quotes and escapes before it
   looks for a trigger word (`g''it pu''sh`), with no extra process. It refuses git, gh or a shell
   spelt around an expansion, a `$'\x..'` escape or a `{a..b}` sequence, and, when a push, tag,
