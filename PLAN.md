@@ -90,6 +90,12 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-17: #99 (PR #100). `gh api` flags joined to `-i` are read as gh reads them (`-iXDELETE`). A GraphQL query
+  whose start the command does not show (`-f query="$(cat f)"`) is refused, as one from a file is,
+  unless the command spells a query somewhere. Beyond the hook: a second, hidden query beside a
+  spelt one, a query with only its start spelt (`mutation{$Q}`), and arguments that all come from a
+  variable (`gh api graphql $ARGS`, `-i$M`). Refused though harmless: an anonymous query in `$'...'` and
+  a `subscription`.
 - 2026-12-17: #97 (PR #98). Under `push.default=upstream` a bare `git push` is checked against the upstream
   itself, as `git push origin feat` already was: git's `@{push}` is unset for a short name (`main`) or
   an upstream without a copy under `refs/remotes`. The branch is read by its full name, as a tag or a
