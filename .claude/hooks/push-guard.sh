@@ -620,29 +620,40 @@ check_env() {
 }
 # nest FUNC ARGS: runs a check in a subshell, as the checks share their variables. A refusal
 # stands, and what the checked text changes still counts after it: chg is w (settings) or m (the
-# branch), ghwrote a gh alias, and nd the directory, for eval. The status is 10 and 1, 2, 4 and 8.
+# branch), ghwrote a gh alias, nd the directory, for eval, and a shell in it reads this command's
+# input. The status is 10 and 1, 2, 4, 8 and 16.
 nest() {
   (
-    chg= odir=$dir
+    chg= odir=$dir shin=
     "$@"
     ns=10
     [ "$odir" = "$dir" ] || ns=18
     case $chg in w) ns=$((ns + 1)) ;; m) ns=$((ns + 2)) ;; esac
     [ -z "$ghwrote" ] || ns=$((ns + 4))
+    [ -z "$shin" ] || ns=$((ns + 16))
     exit "$ns"
   )
   ns=$?
   case $ns in
-    1[0-9] | 2[0-4]) ;;
+    1[0-9] | 2[0-9] | 3[0-9] | 40) ;;
     *) [ "$ns" -ne 0 ] || ns=1; exit "$ns" ;;
   esac
-  nd=
+  nd= nin=
+  [ "$ns" -lt 26 ] || nin=1 ns=$((ns - 16))
   [ "$ns" -lt 18 ] || nd=1 ns=$((ns - 8))
   [ "$ns" -lt 14 ] || ghwrote=1 ns=$((ns - 4))
   case $ns in
     11) wrote=1 chg=w ;;
     12) moved=$soh?$nl$moved; [ "$chg" = w ] || chg=m ;;
   esac
+  [ -z "$nin" ] || shell_input
+}
+# afar FUNC ARGS: runs a check of what another machine runs, whose settings and branch are not ours.
+afar() {
+  kw=$wrote km=$moved kc=$chg kg=$ghwrote
+  "$@"
+  wrote=$kw moved=$km chg=$kc ghwrote=$kg
+  [ -z "$shin" ] || shin=2
 }
 # as_lang LANG TEXT: checks TEXT as commands of LANG; for nest.
 as_lang() {
@@ -706,11 +717,12 @@ current_branch() {
 # and so is a heredoc's body, unless its word is unquoted and the body has a substitution: then the
 # body is checked as commands.
 check_cmd() {
-  cs=$1 cur= md=o stk= dstk= qstk= lastc= hdq= commas= shin= echoed=
+  cs=$1 cur= md=o stk= dstk= qstk= lastc= hdq= commas= shin= echoed= ld=$dir pd=$dir pipe= aop= gstk=
   while [ -n "$cs" ]; do
     case $md in
       o) pre=${cs%%[\;\|\&\(\)\{\}\<\#\"\'\\\`$nl]*} ;;
       s) pre=${cs%%\'*} ;;
+      c) pre=${cs%%[\'\\]*} ;;
       *) pre=${cs%%[\"\\\`\(]*} ;;
     esac
     after "$cs" "$pre"
@@ -722,8 +734,18 @@ check_cmd() {
     ch=$fc cs=${cs#?} ci=$((ci + 1))
     case $ci in *[05]0) in_time ;; esac
     case $md$ch in
-      s\' | d\") cur=$cur$ch md=o ;;
+      [sc]\' | d\") cur=$cur$ch md=o ;;
+      c\\)
+        # As a plain '...' would hold it.
+        first "$cs"
+        cs=${cs#?}
+        case $fc in \') cur="$cur'\\''" ;; \\) cur=$cur$fc ;; n) cur=$cur$nl ;; t) cur="$cur	" ;; *) cur=$cur$ch$fc ;; esac ;;
       o[\'\"])
+        # $'...', unless the $ is escaped, half of $$, or what is left of an expansion before it.
+        case $ch$lang$pre in
+          \'sh*\$\$) ;;
+          \'sh*\$) cur=${cur%?}$ch md=c lastc=$ch; continue ;;
+        esac
         case $lang$cur in
           ps*@)
             hl=${cs%%"$nl"*}
@@ -766,23 +788,30 @@ check_cmd() {
           a*) sub_start a ;;
           *) if [ "$lastc" = '(' ] && [ -z "$cur" ]; then sub_start a; else cur=$cur$ch; sub_start o; fi ;;
         esac ;;
-      o\)) check_part "$cur"; case $stk in [oda]*) sub_end ;; *) cur= ;; esac ;;
+      o\)) check_part "$cur"; case $stk in [oda]*) sub_end ;; *) cur= pipe= aop= pd=$dir ld=$dir ;; esac ;; # or a case pattern's
       o\#)
-        case $lastc in
-          '' | [\ \	\;\&\|\(\)] | "$nl") case $cs in *"$nl"*) cs=$nl${cs#*"$nl"} ;; *) cs= ;; esac ;;
+        case $lastc$lang in
+          *cmd) cur=$cur$ch ;;
+          sh | ps | [\ \	\;\&\|\(\)]* | "$nl"*) case $cs in *"$nl"*) cs=$nl${cs#*"$nl"} ;; *) cs= ;; esac ;;
           *) cur=$cur$ch ;;
         esac ;;
       o\& | o\|)
-        case $ch$cur in
-          *"${esc:-$soh}"[\<\>]) check_part "$cur"; cur= ;;
-          \&*[\<\>]) cur=$cur$ch ;; # 2>&1
-          \|*\>) ;; # >|
-          \&) [ "$lastc" = '|' ] || echoed= ;; # |&
+        case $lang$ch$cs in
+          sh\&\&* | sh\|\|*) cs=${cs#?}; check_part "$cur"; cur= echoed=; pipe_end; aop=1; [ -n "$hdq" ] || shin= ;;
           *)
-            case $lang$ch$cs in
-              sh\&\>*) cur="$cur >" cs=${cs#?} ;; # &>log
-              sh\|\|*) check_part "$cur"; cur= echoed= ;;
-              *) check_part "$cur"; cur=; [ "$ch" = '|' ] || echoed= ;;
+            case $ch$cur in
+              *"${esc:-$soh}"[\<\>]) check_part "$cur"; cur= ;;
+              \&*[\<\>]) cur=$cur$ch ;; # 2>&1
+              \|*\>) ;; # >|
+              \&) [ "$lastc" = '|' ] || { echoed=; case $cs in \>*) ;; *) job_end ;; esac; } ;; # |&
+              *)
+                case $lang$ch$cs in
+                  sh\&\>*) cur="$cur >" cs=${cs#?} ;; # &>log
+                  *)
+                    check_part "$cur"
+                    cur=
+                    if [ "$ch" = '|' ]; then undo_dir "$pd" "$pd"; pipe=1 aop=1; else echoed=; job_end; fi ;;
+                esac ;;
             esac ;;
         esac ;;
       o\<)
@@ -795,14 +824,54 @@ check_cmd() {
           sh\<*) cs=${cs#?}; cur=$cur'<'; case $stk in a*) ;; *) heredoc_start ;; esac ;;
         esac ;;
       o\{) brace ;;
-      o"$nl") check_part "$cur"; cur=; heredoc_skip; shin= echoed= ;;
-      *) check_part "$cur"; cur= echoed= ;;
+      o\})
+        check_part "$cur"
+        cur= echoed=
+        pipe_end
+        if [ -n "$gstk" ]; then
+          ld=${gstk%%"$soh"*} gstk=${gstk#*"$soh"}
+          pd=${gstk%%"$soh"*} gstk=${gstk#*"$soh"}
+          pipe=${gstk%%"$soh"*} gstk=${gstk#*"$soh"}
+        fi ;;
+      o"$nl")
+        check_part "$cur"
+        # A list goes on after a |, && or || at the end of a line.
+        case $cur in *[!\ \	]*) aop= ;; esac
+        [ -n "$aop" ] || { list_end; echoed=; }
+        cur=; heredoc_skip; shin= ;;
+      *) check_part "$cur"; cur= echoed=; list_end; [ -n "$hdq" ] || shin= ;;
     esac
     lastc=$ch
   done
   check_part "$cur"
   while [ -n "$stk" ]; do sub_end; check_part "$cur"; done
+  pipe_end
   return 0
+}
+# A cd in a part of a pipeline, or in a background job, changes nothing for what follows it in sh. ld
+# and pd are the directories where the current list and the current pipeline began, pipe is set in a
+# pipeline, and aop right after a |, && or ||. Shells differ on the last part of a pipeline, so a cd there
+# leaves the directory unknown.
+undo_dir() {
+  case $lang in sh) [ "$dir" = "$1" ] || dir=$2 pstk= pdir= ;; esac
+}
+pipe_end() {
+  [ -z "$pipe" ] || undo_dir "$pd" ''
+  pipe= aop= pd=$dir
+}
+list_end() {
+  pipe_end
+  ld=$dir
+}
+job_end() {
+  undo_dir "$ld" "$ld"
+  pipe=
+  list_end
+}
+# group_start: a { begins a group, whose } brings these back.
+group_start() {
+  gstk=$ld$soh$pd$soh$pipe$soh$gstk
+  ld=$dir pd=$dir pipe= aop=
 }
 # brace: after a { outside quotes. ${...} is part of the word around it and leaves its $. In sh a {
 # starts a group only as a word of its own where a command starts. {a,b} and {a..b} leave a $, as
@@ -817,14 +886,14 @@ brace() {
         '' | *[\$\(\`\"\'\\\{$nl]*) ;;
         *)
           # ${x:-git push} runs its words when it is the program.
-          case $bb in *[-+=]*\ *) nest as_lang "$lang" "${bb#*[-+=]}" ;; esac
+          case $bb in *[-+=]*\ *) nest as_lang "$lang" "${bb#*[-+=]}" ;; SHELL | BASH) cur=$cur$bb ;; esac
           cs=${cs#*\}}
           return ;;
       esac ;;
     *sh)
       case $cur in
         *[!\ \	]*) ;;
-        *) case $cs in '' | [\ \	$nl]*) cur=; return ;; esac ;;
+        *) case $cs in '' | [\ \	$nl]*) cur=; group_start; return ;; esac ;;
       esac
       case $cs in
         *\}*)
@@ -850,6 +919,7 @@ brace() {
   esac
   check_part "$cur"
   cur=
+  group_start
 }
 # here_string: takes a PowerShell here-string (@' or @", lines, then '@ or "@) off the text, and puts
 # its text in the command as one quoted word. A quote inside it ends nothing.
@@ -880,6 +950,7 @@ heredoc_start() {
   hw=${cs#-}
   hw=${hw#"${hw%%[!\ \	]*}"}
   case $hw in [A-Za-z_\'\"\\]*) ;; *) return 0 ;; esac
+  case $cur$stk in *'$['*) refuse "a << after a \$[ can be a shift or a heredoc" ;; esac
   hd=_
   case $cs in -*) hd=- cs=${cs#-} cur=$cur- ;; esac
   hb=
@@ -946,7 +1017,9 @@ heredoc_skip() {
       fi
       hbody=$hbody$hl$nl
     done
-    case $shin$hq$hbody in 1*) nest as_lang sh "$hbody" ;; u*'$('* | u*'`'*) nest check_cmd "$hbody" ;; esac
+    # The next line can give it to a shell.
+    [ -z "$aop" ] || echoed=$hbody
+    case $shin$hq$hbody in 2*) afar nest as_lang sh "$hbody" ;; 1*) nest as_lang sh "$hbody" ;; u*'$('* | u*'`'*) nest check_cmd "$hbody" ;; esac
   done
 }
 # sub_start MODE: a substitution or a group begins; MODE (o, d, or O, D for backticks) is the mode to
@@ -954,13 +1027,17 @@ heredoc_skip() {
 # end, and a << inside it is a shift, not a heredoc. A cd inside it is undone at its end in sh, which
 # runs it in a shell of its own, and so is a pushd or popd.
 sub_start() {
-  stk=$1$cur$soh$stk cur= md=o dstk=$dir$soh$dstk qstk=$pstk$nl$qstk
+  stk=$1$cur$soh$stk cur= md=o dstk=$dir$soh$ld$soh$pd$soh$pipe$soh$dstk qstk=$pstk$nl$qstk
+  ld=$dir pd=$dir pipe= aop=
 }
 # sub_end: back to the command around it.
 sub_end() {
   top=${stk%%"$soh"*} stk=${stk#*"$soh"}
   [ "$lang" != sh ] || dir=${dstk%%"$soh"*} pstk=${qstk%%"$nl"*} pdir=
-  dstk=${dstk#*"$soh"} qstk=${qstk#*"$nl"}
+  dstk=${dstk#*"$soh"} qstk=${qstk#*"$nl"} aop=
+  ld=${dstk%%"$soh"*} dstk=${dstk#*"$soh"}
+  pd=${dstk%%"$soh"*} dstk=${dstk#*"$soh"}
+  pipe=${dstk%%"$soh"*} dstk=${dstk#*"$soh"}
   cur=${top#?}
   case $top in [oOa]*) md=o ;; *) md=d ;; esac
 }
@@ -1035,6 +1112,7 @@ check_words() {
       '') shift; continue ;;
       *=*) shift; continue ;; # NAME=value before a command; env $1X=y too
     esac
+    case $1 in '$SHELL' | '$BASH' | '${SHELL}' | '${BASH}') shift; set -- sh "$@" ;; esac
     if names_ours "$1"; then
       # A variable or a pattern names the program: refuse when what follows reads like one of
       # ours, and check what it is given as a shell would be ($SHELL -c '...').
@@ -1103,7 +1181,7 @@ check_words() {
         case $w in
           # These run in this shell: a cd in them stays.
           eval) nest as_lang sh "$*"; [ -z "$nd" ] || dir= pdir=; return 0 ;;
-          iex | invoke-expression) nest as_lang ps "$*"; [ -z "$nd" ] || dir= pdir=; return 0 ;;
+          iex | invoke-expression) nest as_lang ps "${*:-$echoed}"; [ -z "$nd" ] || dir= pdir=; return 0 ;;
         esac
         continue ;;
       bash | sh | zsh | dash | ksh | ash | mksh | powershell | pwsh | cmd)
@@ -1133,6 +1211,7 @@ check_words() {
             *) break ;;
           esac
         done
+        stdin_file "${1-}" && { shift; shell_input "$*"; return 0; }
         [ $# -gt 0 ] || { shell_input; return 0; }
         case $lc in
           *[\ \	\;\&\|$nl]*) ;;
@@ -1165,7 +1244,32 @@ check_words() {
       pdir=
       return ;;
     cd | chdir | set-location | sl) shift; change_dir "$@"; return ;;
+    source | .) stdin_file "${2-}" && { shift 2; shell_input "$*"; return 0; } ;;
+    ssh)
+      # ssh [options] host [options] [command]: without a command, a shell there reads the input.
+      hn=0
+      while [ "$#$hn" != 11 ]; do
+        shift
+        case ${1-} in
+          -?*)
+            t=${1#-}
+            while :; do
+              case $t in
+                '') break ;;
+                [BbcDEeFIiJLlmOopPQRSWw]) [ $# -gt 1 ] && shift; break ;;
+                [BbcDEeFIiJLlmOopPQRSWw]*) break ;;
+              esac
+              t=${t#?}
+            done ;;
+          '') [ $# -gt 0 ] || return 0 ;;
+          *) [ "$hn" = 0 ] || { afar nest as_lang sh "$*"; return 0; }; hn=1 ;;
+        esac
+      done
+      afar shell_input
+      return 0 ;;
   esac
+  # PowerShell prints a string that stands alone.
+  case $lang$#$pipe in ps1) echoed=$1 ;; esac
   git_files "$w" "$@"
   case $w in echo | printf | write-output) t=$1; shift; echoed="$*"; set -- "$t" "$@" ;; esac
   case $w in find) gr= ;; man | which | where | whereis | for | case | select | in | read | write-host | get-command | gcm) gr=1 ;; esac
@@ -1198,12 +1302,19 @@ settings_file() {
   esac
   return 1
 }
+# stdin_file NAME: NAME is the standard input.
+stdin_file() {
+  case $1 in /dev/stdin | /dev/fd/0 | /proc/self/fd/0) return 0 ;; esac
+  return 1
+}
 # shell_input: a shell without a command reads it: from what echo or printf gives it through a pipe,
 # checked here, or from this line's heredoc, which heredoc_skip then checks.
 shell_input() {
   shin=1
+  # A here-string is a word after the shell.
+  [ -z "${1-}" ] || nest as_lang sh "$1"
   [ -n "$echoed" ] || return 0
-  hbody= hl=$echoed
+  hbody= hl=$echoed echoed=
   while :; do case $hl in *'\n'*) hbody=$hbody${hl%%'\n'*}$nl hl=${hl#*'\n'} ;; *) break ;; esac; done
   nest as_lang sh "$hbody$hl"
 }
@@ -1579,10 +1690,18 @@ check_refspec() {
   [ -n "$dst" ] || dst=${full:-$src}
   check_dst "$dst" "$r"
 }
+# check_dst REF REFSPEC: git reads a destination without refs/ as refs/<dst> first, so heads/main is
+# main and tags/x a tag; a bare name that the remote holds as a tag goes to that tag.
 check_dst() {
   lower "$1"
-  case ${lc#refs/heads/} in main) refuse "git push $2 reaches main" ;; esac
-  case $lc in refs/tags/*) refuse "git push $2 writes a tag" ;; esac
+  cd=${lc#refs/}
+  case ${cd#heads/} in main) refuse "git push $2 reaches main" ;; esac
+  case $cd in tags/*) refuse "git push $2 writes a tag" ;; esac
+  case $lc in
+    refs/*) ;;
+    *) git_in_dir show-ref --verify --quiet "refs/tags/$1" && refuse "git push $2 names the tag $1" ;;
+  esac
+  return 0
 }
 # check_deletion REF: deleting is let through only for a branch the remote is known to have.
 check_deletion() {
@@ -1777,16 +1896,21 @@ api_seen() {
   return 1
 }
 # check_api ARGS: a call that writes (-X/--method other than GET, or fields, which make it a POST)
-# on a release or a git ref endpoint, or on one the hook cannot see, is refused. The endpoint is the
+# on a release, a git ref, a merge, a file's content, a branch or a ruleset, or on an endpoint the hook
+# cannot see, is refused. The endpoint is the
 # first argument that is not an option or an option's value.
 check_api() {
   case "$*" in
     *[Gg][Rr][Aa][Pp][Hh][Qq][Ll]*)
-      case "$*" in
-        *createRef* | *updateRef* | *deleteRef* | *createCommitOnBranch* | *AutoMerge* | *mergeBranch*)
-          refuse "gh api graphql with a call that writes a ref or turns on auto-merge" ;;
+      # A query in a variable or a substitution can stand elsewhere in the command.
+      case "$*" in *'$'*) gq="$*$cmd" ;; *) gq="$*" ;; esac
+      case $gq in
+        *createRef* | *updateRef* | *deleteRef* | *createCommitOnBranch* | *AutoMerge* | *mergeBranch* | \
+          *mergePullRequest* | *enqueuePullRequest* | *[ae]teBranchProtectionRule* | *[ae]teRepositoryRuleset*)
+          refuse "gh api graphql with a call that writes a ref, merges, or changes what guards a branch" ;;
       esac ;;
   esac
+  case " $*" in *' --input'* | *query=@*) gfile=1 ;; *) gfile= ;; esac
   method= fields= ep= target= hidden=
   while [ $# -gt 0 ]; do
     t=$1
@@ -1805,7 +1929,12 @@ check_api() {
   done
   case $ep in *'$'* | *%*) hidden=1 ;; esac
   lower "$ep"
-  case $lc in *releases* | *git/refs*) target=1 ;; esac
+  case $lc$gfile in
+    graphql1 | */graphql1) refuse "gh api graphql with a query from a file, which the hook does not read" ;;
+  esac
+  case ${lc%%\?*} in
+    *releases* | *git/refs* | */pulls/*/merge | */merges | */merge-upstream | */contents/* | */branches/* | */rulesets*) target=1 ;;
+  esac
   lower "$method"
   m=$lc
   if [ -z "$m" ]; then
@@ -1818,7 +1947,7 @@ check_api() {
   elif [ "$fromstdin" = 1 ] && [ -z "$xtok" ]; then
     refuse "gh api under xargs takes arguments the hook cannot see"
   fi
-  [ -n "$target$hidden" ] && refuse "gh api $m on a release or a git ref"
+  [ -n "$target$hidden" ] && refuse "gh api $m on a release, a git ref, a branch, its content or its rules"
   return 0
 }
 

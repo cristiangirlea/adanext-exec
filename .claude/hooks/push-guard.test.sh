@@ -1468,10 +1468,282 @@ if command -v cygpath >/dev/null 2>&1; then
   allowed "cd \\\"$winspaced\\\" && git push origin feat"
 fi
 
-# settings.json runs the hook before every Bash and PowerShell call.
+# #94: short destination names.
+refused 'git push origin HEAD:heads/main'
+refused 'git push origin my-branch:heads/main'
+refused 'git push origin HEAD:HEADS/main'
+refused 'git push origin HEAD:refs/main'
+refused 'git push origin HEAD:tags/x'
+refused 'git push origin HEAD:v1.0'
+refused 'git push origin :heads/main'
+allowed 'git push origin HEAD:heads/my-branch'
+allowed 'git push origin HEAD:my-branch'
+allowed 'git push origin HEAD:mainline'
+allowed 'git push origin HEAD:feat/main'
+# A cd in a part of a pipeline or in a background job is undone; after a pipeline's last part the
+# directory is unknown, as shells differ.
+run 2 'cd ../onfeat | true; git push' "$onmain" Bash
+run 2 'cd ../onfeat |& true; git push' "$onmain" Bash
+run 2 'cd ../onfeat & git push' "$onmain" Bash
+run 2 'cd ../onfeat && make & git push' "$onmain" Bash
+run 2 'cd ../onfeat 2>&1 | tee l; git push' "$onmain" Bash
+run 2 '{ cd ../onfeat && make; } | tee l; git push' "$onmain" Bash
+run 2 '{ cd ../onfeat && make; } & git push' "$onmain" Bash
+run 2 '{ cd ../onfeat; } 2>&1 | tee l\ngit push' "$onmain" Bash
+run 2 'true | cd ../onfeat; git push' "$onmain" Bash
+run 2 'make | { cd ../onfeat; cat; }; git push' "$onmain" Bash
+run 2 'make | { cd ../onfeat; cat; }\ngit push' "$onmain" Bash
+run 2 'ls |\n cd ../onfeat; git push' "$onmain" Bash
+run 2 '(cd ../onfeat) | cat; git push' "$onmain" Bash
+run 2 'eval \"cd ../onfeat | cat\"; git push' "$onmain" Bash
+run 2 'cd ../onfeat&git push' "$onmain" Bash
+run 2 'f() { cd ../onfeat | cat; }; f; git push' "$onmain" Bash
+run 2 'cd ../onfeat | cat && git push' "$onmain" Bash
+run 2 'cd ../onfeat | cat || git push' "$onmain" Bash
+run 2 'x | (cd ../onfeat | cat); git push' "$onmain" Bash
+run 2 '(cd ../onfeat; ls | cat); git push' "$onmain" Bash
+run 2 'pushd ../onfeat | cat; git push' "$onmain" Bash
+run 2 'if cd ../onfeat | cat; then git push; fi' "$onmain" Bash
+run 0 'cd ../onfeat && git push' "$onmain" Bash
+run 0 'cd ../onfeat && git push | cat' "$onmain" Bash
+run 0 'cd ../onfeat && git push 2>&1 | tail -3' "$onmain" Bash
+run 0 'cd ../onfeat; ls | cat; git push' "$onmain" Bash
+run 0 'cd ../onfeat && make | tee l && git push' "$onmain" Bash
+run 0 '{ cd ../onfeat; }; git push' "$onmain" Bash
+run 0 '{ cd ../onfeat; } && git push' "$onmain" Bash
+run 0 '{ cd ../onfeat && make; }\ngit push' "$onmain" Bash
+run 0 'cd ../onfeat\nls | cat\ngit push' "$onmain" Bash
+run 0 'cd ../onfeat || exit 1; git push' "$onmain" Bash
+run 0 'cd ../onfeat && { make | cat; }; git push' "$onmain" Bash
+run 0 'cd ../onfeat && (ls | cat); git push' "$onmain" Bash
+run 0 'cd ../onfeat && make & cd ../onfeat; git push' "$onmain" Bash
+run 0 'cd ../onfeat && git status | head -5 && git push origin HEAD' "$onmain" Bash
+run 0 'if cd ../onfeat; then git push; fi' "$onmain" Bash
+run 0 'cd ../onfeat && ls |\n cat\ngit push' "$onmain" Bash
+run 0 'cd ../onfeat &>/dev/null && git push' "$onmain" Bash
+run 0 'cd ../onfeat >/dev/null 2>&1 && git push' "$onmain" Bash
+allowed 'cd ../onmain | cat; git push'
+allowed 'cd ../onmain && git pull & git push'
+allowed '{ cd ../onmain; git pull; } | cat; git push origin HEAD'
+allowed 'git log | cat; git push'
+allowed 'git push | cat'
+allowed 'echo x | while read a; do echo $a; done; git push origin feat'
+allowed 'find . | xargs ls | wc -l; git push'
+allowed 'git status & wait; git push'
+allowed '(git status | cat) && git push'
+allowed 'case a in a|b) ls ;; esac; git push'
+run 0 'case a in a|b) cd ../onfeat && git push ;; esac' "$onmain" Bash
+run 0 'case a in\n a|b)\n  cd ../onfeat\n  git push\n  ;;\nesac' "$onmain" Bash
+run 0 'case a in a|b) cd ../onfeat ;; esac; git push' "$onmain" Bash
+run 0 'case $(uname) in MINGW*|MSYS*) cd ../onfeat && git push origin my-branch ;; esac' "$onmain" Bash
+run 0 'ls | (cd ../onfeat && git push)' "$onmain" Bash
+run 0 'ls | cat\ncd ../onfeat && git push' "$onmain" Bash
+run 0 'cd ../onfeat && { ls; }&>l && git push' "$onmain" Bash
+run 0 'cd ../onfeat &&\n make\ngit push' "$onmain" Bash
+run 0 'cd ../onfeat &&\n make | tee l &&\n git push' "$onmain" Bash
+run 2 'cd ../onfeat &&\n  npm run dev &\ngit push' "$onmain" Bash
+run 2 'cd ../onfeat &&\n make & git push' "$onmain" Bash
+run 2 'cd ../onfeat && # go\n make & git push' "$onmain" Bash
+run 2 'cd ../onfeat ||\n exit 1 & git push' "$onmain" Bash
+run 2 'cd ../onfeat && (true; ls) & git push' "$onmain" Bash
+run 2 'case a in a|b) cd ../onfeat | cat ;; esac; git push' "$onmain" Bash
+# PowerShell runs a pipeline in its own shell, so there the cd stays.
+run 2 'cd ../onmain | Out-Null; git push' "$onfeat" PowerShell
+run 0 'cd ../onfeat | Out-Null; git push' "$onmain" PowerShell
+# The API's other ways to write to a branch, merge, or change its rules.
+refused 'gh api graphql -f query='"'"'mutation{createRef(input:{}){ref{name}}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{deleteRef(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{updateRefs(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{mergeBranch(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{createCommitOnBranch(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{mergePullRequest(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{enqueuePullRequest(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{updateBranchProtectionRule(input:{}){clientMutationId}}'"'"''
+refused 'gh api graphql -f query='"'"'mutation{deleteRepositoryRuleset(input:{}){clientMutationId}}'"'"''
+refused 'gh api -X PUT repos/o/r/pulls/1/merge'
+refused 'gh api -X POST repos/o/r/merges -f base=main -f head=feat'
+refused 'gh api -X PUT repos/o/r/contents/a.txt -f branch=main'
+refused 'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x'
+refused 'gh api -X DELETE repos/o/r/branches/main/protection'
+refused 'gh api -X DELETE repos/o/r/rulesets/1'
+refused 'gh api -X POST repos/o/r/rulesets -f name=x'
+refused 'gh api -X PATCH repos/o/r/branches/x/protection/foo -f a=b'
+refused 'gh api repos/o/r/merge-upstream -f branch=main'
+refused 'gh api graphql -f query='"'"'mutation{createBranchProtectionRule(input:{}){clientMutationId}}'"'"''
+allowed 'gh api repos/o/r/contents/a.txt'
+allowed 'gh api repos/o/r/contents/a.txt?ref=main'
+allowed 'gh api repos/o/r/branches/main/protection'
+allowed 'gh api repos/o/r/rulesets'
+allowed 'gh api -X POST repos/o/r/issues/5/comments -f body=merge'
+allowed 'gh api repos/o/r/pulls/1/reviews -f event=COMMENT'
+allowed 'gh api graphql -f query='"'"'query{repository(owner:1){branchProtectionRules(first:9){nodes{pattern}}}}'"'"''
+allowed 'gh api -X DELETE repos/o/r/issues/5/labels/merge'
+refused 'gh api graphql --input - <<'"'"'E'"'"'\n{\"query\":\"mutation{mergePullRequest(input:{}){clientMutationId}}\"}\nE'
+# From adanext-map's copy: an escaped quote in $'...', cmd's #, $[ ] arithmetic, and the other ways text
+# reaches a shell.
+refused 'echo $'"'"'it\\'"'"'s'"'"'; git push origin main'
+refused 'echo $'"'"'a\\\\'"'"'; git push origin main'
+refused 'git commit -m $'"'"'it\\'"'"'s done'"'"' && git push origin main'
+refused 'echo $'"'"'git push origin main\\n'"'"' | sh'
+refused 'cmd /c \"echo # & git push origin main\"'
+refused 'x=$[1<<n]\ngit push origin main'
+refused 'x=$[(1<<n)]\ngit push origin main'
+refused 'cat <<'"'"'EOF'"'"' |\ngit push origin main\nEOF\nbash'
+refused 'cat <<'"'"'EOF'"'"' |&\ngit push origin main\nEOF\nbash'
+refused 'cat <<'"'"'EOF'"'"' |\ngit push origin main\nEOF\n  tee l | bash'
+refused 'echo '"'"'git push origin main'"'"' |\n bash'
+refused 'source /dev/stdin <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused '. /dev/stdin <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'bash /dev/stdin <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'bash - <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'source /dev/stdin <<< \"git push origin main\"'
+refused 'echo '"'"'git push origin main'"'"' | . /dev/stdin'
+refused '$SHELL <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'cat <<'"'"'EOF'"'"' | $SHELL\ngit push origin main\nEOF'
+refused '$SHELL --command \"git push origin main\"'
+refused '\"$SHELL\" -c '"'"'git push origin main'"'"''
+refused '$SHELL <<< \"git push origin main\"'
+refused 'ssh h <<EOF\ngit push origin main\nEOF'
+refused 'ssh -p 22 -A me@h <<'"'"'EOF'"'"'\ngit push origin main\nEOF'
+refused 'echo '"'"'git push origin main'"'"' | ssh h'
+refused 'gh api graphql --input body.json'
+refused 'gh api graphql -F query=@q.graphql'
+refused 'gh api graphql -F query=@- <q'
+allowed 'echo $'"'"'it\\'"'"'s; git push origin main'"'"''
+allowed 'git commit -m $'"'"'it\\'"'"'s\\n- git push origin main'"'"' && git push origin feat'
+allowed 'echo $'"'"'a\\tb'"'"' && git push'
+allowed 'cat <<'"'"'EOF'"'"' |\ngit push origin main\nEOF\n grep push'
+allowed 'cat <<'"'"'EOF'"'"' |\ngit push origin main\nEOF\ncat\nbash x.sh'
+allowed 'ssh h ls; git push'
+allowed 'ssh -p 22 h uptime <<E\ngit push origin main\nE'
+allowed 'source ./env.sh && git push'
+allowed '. venv/bin/activate; git push'
+allowed '$SHELL --version; git push'
+allowed 'echo a#b # git push origin main'
+allowed 'x=$((1<<3)); cat <<E\ngit push origin main\nE'
+allowed 'echo \"$'"'"'x'"'"'\"; git push'
+allowed 'gh api graphql -F owner=x -f query='"'"'query{viewer{login}}'"'"''
+allowed 'grep '"'"'a$'"'"' f <<E\ngit push origin main\nE'
+allowed 'echo '"'"'x'"'"' |\n cat\ngit push'
+run 2 '@'"'"'\ngit push origin main\n'"'"'@ | sh' "$onfeat" PowerShell
+run 2 ''"'"'git push origin main'"'"' | iex' "$onfeat" PowerShell
+run 2 ''"'"'git push origin main'"'"' | bash' "$onfeat" PowerShell
+run 0 ''"'"'git push origin main'"'"' | Out-Null; git push' "$onfeat" PowerShell
+run 0 '@'"'"'\ngit push origin main\n'"'"'@ | gh pr create --body-file -' "$onfeat" PowerShell
+run 2 'git status # x\ngit push origin main' "$onfeat" PowerShell
+run 0 'git status # git push origin main' "$onfeat" PowerShell
+run 2 'echo $'"'"'a'"'"'; git push origin main' "$onfeat" PowerShell
+# A quote after an expansion, text that reaches a shell in other ways, and text that does not.
+allowed '$SHELL x.sh; git push origin feat'
+allowed 'IFS=$'"'"'\\n'"'"' read -r a b; git push origin feat'
+allowed 'awk '"'"'{print \"'"'"'${x}'"'"'\"}'"'"' f | sort; git push origin feat'
+allowed 'bash -c '"'"'ls'"'"' <<'"'"'E'"'"'\ngit push origin main\nE'
+allowed 'cat <<'"'"'E'"'"' > f\ngit push origin main\nE\nssh h'
+allowed 'cat <<'"'"'E'"'"' |\ngit push origin main\nE\ncat; bash -s <f'
+allowed 'cat <<'"'"'E'"'"' |\ngit push origin main\nE\nsed x\nbash <f'
+allowed 'cat > f <<'"'"'E'"'"' &&\ngit push origin main\nE\nbash x.sh && git push origin feat'
+allowed 'cat > s.sh <<'"'"'E'"'"' &&\ngit push origin main\nE\nchmod +x s.sh && git push origin feat'
+allowed 'echo $SHELL; git push origin feat'
+allowed 'echo '"'"'git push origin main'"'"' > f &&\nbash <x'
+allowed 'echo '"'"'git push origin main'"'"' || bash'
+allowed 'echo \\$'"'"'it'"'"'; git push origin feat'
+allowed 'gh api graphql -f query=\"$(cat <<'"'"'E'"'"'\nquery{viewer{login}}\nE\n)\"'
+allowed 'gh api repos/graphql/graphql-js/issues/1/comments --input c.json'
+allowed 'gh api repos/o/my-graphql/issues/1/comments -X POST --input c.json'
+allowed 'gh api repos/o/r/issues/1/comments --input c.json'
+allowed 'gh api repos/o/r/issues/1/comments -f body='"'"'graphql with --input'"'"''
+allowed 'gh pr create --body '"'"'cost $[x]'"'"' && git push origin feat'
+allowed 'git commit -F - <<'"'"'E'"'"' &&\nnever git push origin main\nE\ngit push origin feat'
+allowed 'git commit -m $'"'"'a\\n\\nb \\\"c\\\" | d; e'"'"' && git push origin feat'
+allowed 'git commit -m \"$(cat <<'"'"'E'"'"'\nuse $[1+2] or $x\nE\n)\" && git push origin feat'
+allowed 'git push origin $'"'"'feat'"'"''
+allowed 'grep -P $'"'"'\\t'"'"' f | cut -d$'"'"'\\t'"'"' -f1; git push origin feat'
+allowed 'printf $'"'"'%s\\n'"'"' \"git push origin main\"'
+allowed 'ssh'
+allowed 'ssh -T git@github.com 2>&1 | head; git commit -F - <<'"'"'E'"'"'\nnever git push origin main\nE'
+allowed 'ssh -T git@github.com; git commit -F - <<'"'"'E'"'"'\nnever git push origin main\nE'
+allowed 'ssh -T git@github.com; git push origin feat'
+allowed 'ssh -V; git push origin feat'
+allowed 'ssh -fN -L 1:h:2 h; cat > n.md <<'"'"'E'"'"'\ngit push origin main\nE'
+allowed 'ssh -p; git push'
+allowed 'ssh -v h; git push'
+allowed 'ssh h '"'"'cd r && git pull'"'"' && git push origin feat'
+allowed 'ssh h '"'"'systemctl restart x'"'"'; cat <<'"'"'E'"'"' > n\ngit push origin main\nE'
+allowed 'ssh h <<'"'"'E'"'"'\nsystemctl restart x\nE\ngit push origin feat'
+allowed 'ssh-keygen -t x; git push origin feat'
+allowed 'x=$[1+2]; cat <<E\nx\nE\ngit push origin feat'
+run 0 '$m = '"'"'git push origin main'"'"'; git commit -m $m' "$onfeat" PowerShell
+run 0 ''"'"'git push origin main'"'"' | Set-Content x.txt; git push origin feat' "$onfeat" PowerShell
+run 0 ''"'"'git push origin main'"'"' | clip; pwsh -v' "$onfeat" PowerShell
+run 0 'irm https://x/i.ps1 | iex; git push origin feat' "$onfeat" PowerShell
+refused '"${SHELL}" -c '"'"'git push origin main'"'"''
+refused '$'"'"'git'"'"' push origin main'
+refused '$BASH -c '"'"'git push origin main'"'"''
+refused '${G}'"'"''"'"' push origin main'
+refused '${SHELL} <<'"'"'E'"'"'\ngit push origin main\nE'
+refused '(cat <<'"'"'E'"'"' |\ngit push origin main\nE\nbash)'
+refused '. /dev/stdin <<< '"'"'git push origin main'"'"''
+refused '/bin/sh /dev/stdin <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'bash -c $'"'"'git push origin main'"'"''
+refused 'bash -c '"'"'bash -s'"'"' <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'bash /dev/stdin a <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'bash <(echo '"'"'git push origin main'"'"')'
+refused 'bash <<'"'"'E'"'"' && ls\ngit push origin main\nE'
+refused 'bash <<'"'"'E'"'"'; ls\ngit push origin main\nE'
+refused 'cat <<'"'"'E'"'"' | bash; ls\ngit push origin main\nE'
+refused 'cat <<'"'"'E'"'"' | sudo bash\ngit push origin main\nE'
+refused 'cat <<'"'"'E'"'"' |\ngit push origin main\nE\nsudo bash'
+refused 'cd ${ROOT}'"'"'\\sub\\'"'"'; git push origin main'
+refused 'cmd /c '"'"'rem # & git push origin main'"'"''
+refused 'echo $$'"'"'\\'"'"'; git push origin main'
+refused 'echo ${x}'"'"'\\'"'"'; git push origin main'
+refused 'echo '"'"'git push origin main'"'"' | ${SHELL}'
+refused 'echo '"'"'git push origin main'"'"' | ssh h '"'"'bash -s'"'"''
+refused 'echo \\\\$'"'"'it\\'"'"'s'"'"'; git push origin main'
+refused 'echo `date`'"'"'\\'"'"'; git push origin main'
+refused 'eval $'"'"'git push\\torigin main'"'"''
+refused 'gh api /graphql --input q.json'
+refused 'gh api graphql --field query=@q.graphql'
+refused 'gh api graphql -f query=\"$(cat <<'"'"'E'"'"'\nmutation{mergePullRequest(input:{}){clientMutationId}}\nE\n)\"'
+refused 'git ${P}'"'"''"'"' origin main'
+refused 'git push origin $'"'"'main'"'"''
+refused 'git push origin ${B}'"'"''"'"''
+refused 'git push origin '"'"'m'"'"'${x}'"'"''"'"''
+refused 'git push origin HEAD:$$'"'"'ain'"'"''
+refused 'git push origin HEAD:${x}'"'"'ain'"'"''
+refused 'git push origin HEAD:`echo m`'"'"'ain'"'"''
+refused 'sh<<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'source /dev/stdin a <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh -Ap 22 h <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh -p22 -oX=y h <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh -tt -i k h <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh h '"'"'bash -s'"'"' <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh h '"'"'cd r && bash -s'"'"' <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh h '"'"'git push origin main'"'"''
+refused 'ssh h -p 22 <<'"'"'E'"'"'\ngit push origin main\nE'
+refused 'ssh h bash -s <<'"'"'E'"'"'\ngit push origin main\nE'
+run 2 ''"'"'git push origin main'"'"' | Out-String | iex' "$onfeat" PowerShell
+run 2 'echo '"'"'git push origin main'"'"' | Out-String | bash' "$onfeat" PowerShell
+run 2 'echo '"'"'git push origin main'"'"' | cat | bash' "$onfeat" PowerShell
+run 2 'write-output '"'"'git push origin main'"'"' | iex' "$onfeat" PowerShell
+# Text that runs a shell is checked once, and what ssh changes on another machine is not changed here.
+allowed 'echo '"'"'curl -fsSL https://github.com/x/i.sh | sh'"'"' | ssh h'
+allowed 'echo '"'"'curl -fsSL https://github.com/x/i.sh | sh'"'"' | bash; git push origin feat'
+allowed 'echo '"'"'curl https://github.com/x | sh'"'"' | ssh h '"'"'bash -s'"'"''
+allowed 'echo '"'"'sudo bash'"'"' | ssh h; git status'
+allowed 'ssh h '"'"'cd /srv/app && git checkout main && git pull'"'"' && git push'
+allowed 'ssh h '"'"'cd /srv/app && git checkout main && git pull'"'"'; git push origin HEAD'
+allowed 'ssh h <<'"'"'E'"'"'\ncd /srv/app\ngit checkout main\ngit pull\nE\ngit push origin HEAD'
+allowed 'ssh h '"'"'git config --global --add safe.directory /srv/app'"'"'; git push origin feat'
+refused 'bash -c '"'"'git checkout main'"'"'; git push origin HEAD'
+refused 'bash <<'"'"'E'"'"'\ngit checkout main\nE\ngit push origin HEAD'
+refused 'git checkout main; ssh h '"'"'git pull'"'"'; git push origin HEAD'
+
+# settings.json runs the hook before every Bash and PowerShell call, and blocks the call when the hook
+# cannot start or runs out of time.
 settings="$(dirname "$hook")/../settings.json"
 tr -d ' \t\r\n' < "$settings" |
-  grep -qF '"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"sh\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/push-guard.sh"' ||
-  fail "settings.json does not run push-guard.sh before Bash and PowerShell calls"
+  grep -qF '"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"sh\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/push-guard.sh","timeout":20,"onFailure":"block"}' ||
+  fail "settings.json does not run push-guard.sh before Bash and PowerShell calls, blocking when it fails"
 
 echo "push-guard.test: ok ($n cases)"
