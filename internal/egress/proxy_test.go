@@ -441,24 +441,28 @@ func auditedProxy(t *testing.T, audit func(broker.Connection) error) (string, *s
 }
 
 func TestProxyAuditsEachConnection(t *testing.T) {
-	var mu sync.Mutex
-	var got []broker.Connection
-	closed := make(chan struct{})
-	addr, _ := auditedProxy(t, func(c broker.Connection) error {
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, c)
-		if c.Outcome == "closed" {
-			close(closed)
+	rec := newRecorder()
+	// Registered first, so it runs last: the proxy has stopped and no line can still come.
+	t.Cleanup(func() {
+		if len(rec.got) != 3 {
+			t.Errorf("audit %+v, want refused, opened and closed", rec.got)
 		}
-		return nil
 	})
+	addr, _ := auditedProxy(t, rec.audit)
 	if s := status(t, addr, "CONNECT other.example.com:443 HTTP/1.1\r\nHost: other.example.com:443\r\n\r\n"); s != http.StatusForbidden {
 		t.Fatalf("status %d", s)
+	}
+	// The client is answered before its line is written, so wait for the line before connecting again.
+	if r := rec.wait(t, "refused"); r.Target != "other.example.com:443" || r.Reason != "the job does not list this host" || r.Begin.IsZero() {
+		t.Errorf("refused %+v", r)
 	}
 	resp, c, br := connect(t, addr, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\nhello")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
+	}
+	opened := rec.wait(t, "opened")
+	if opened.Target != "api.example.com:443" || opened.Address == "" {
+		t.Errorf("opened %+v", opened)
 	}
 	echo := make([]byte, 5)
 	if _, err := io.ReadFull(br, echo); err != nil {
@@ -470,25 +474,13 @@ func TestProxyAuditsEachConnection(t *testing.T) {
 	if _, err := io.ReadFull(br, echo[:3]); err != nil {
 		t.Fatal(err)
 	}
+	// A coarse clock, such as Windows', can show no time passing in so short a tunnel.
+	for start := time.Now(); time.Since(start) <= 0; {
+		time.Sleep(time.Millisecond)
+	}
 	c.(*net.TCPConn).CloseWrite()
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no closed line")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 3 {
-		t.Fatalf("audit %+v, want refused, opened and closed", got)
-	}
-	if r := got[0]; r.Outcome != "refused" || r.Target != "other.example.com:443" || r.Reason != "the job does not list this host" || r.Begin.IsZero() {
-		t.Errorf("refused %+v", r)
-	}
-	if o := got[1]; o.Outcome != "opened" || o.Target != "api.example.com:443" || o.Address == "" {
-		t.Errorf("opened %+v", o)
-	}
-	if cl := got[2]; cl.Outcome != "closed" || cl.Address != got[1].Address || cl.Sent != 8 || cl.Received != 8 || cl.Duration <= 0 {
-		t.Errorf("closed %+v, want 8 bytes each way", cl)
+	if cl := rec.wait(t, "closed"); cl.Address != opened.Address || cl.Sent != 8 || cl.Received != 8 || cl.Duration <= 0 {
+		t.Errorf("closed %+v, want 8 bytes each way and a duration", cl)
 	}
 }
 

@@ -90,6 +90,9 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-17: #96 (PR #101). `TestProxyAuditsEachConnection` waits for each audit record before its next
+  step and keeps the tunnel open until the clock has moved: a refusal is recorded after the client
+  is answered, and on Windows a short tunnel can measure zero. The proxy is unchanged.
 - 2026-12-17: #99 (PR #100). `gh api` flags joined to `-i` are read as gh reads them (`-iXDELETE`). A GraphQL query
   whose start the command does not show (`-f query="$(cat f)"`) is refused, as one from a file is,
   unless the command spells a query somewhere. Beyond the hook: a second, hidden query beside a
