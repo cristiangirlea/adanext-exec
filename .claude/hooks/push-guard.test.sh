@@ -178,6 +178,9 @@ refused 'git push --follow-tags origin my-branch'
 refused 'git -c push.followTags=true push origin my-branch'
 run 2 'git push origin feat' "$follow"
 run 2 'git push -u origin feat' "$follow"
+run 2 'git push' "$follow"
+run 2 'git push origin' "$follow"
+run 2 'git -c push.followTags=true push'
 run 0 'git push --no-follow-tags origin feat' "$follow"
 run 0 'git push --no-follow-tag origin feat' "$follow"
 run 0 'git push --no-fol origin feat' "$follow"
@@ -201,6 +204,56 @@ run 2 'git push origin HEAD' "$upmain"
 run 2 'git push -u origin feat' "$upmain"
 run 0 'git push origin feat:feat' "$upmain"
 run 2 'git push origin feat' "$tracking"
+# A bare push goes there too, however the upstream names the branch and without a copy of it here.
+for m in main heads/main refs/heads/MAIN tags/v9 refs/tags/v9; do
+  g -C "$tracking" config branch.feat.merge "$m" || fail "setting up the upstream $m failed"
+  run 2 'git push' "$tracking"
+  run 2 'git push origin' "$tracking"
+done
+g -C "$tracking" config branch.feat.merge refs/heads/main && g -C "$tracking" update-ref -d refs/remotes/origin/main ||
+  fail "setting up an upstream without a copy failed"
+run 2 'git push' "$tracking"
+g -C "$tracking" config branch.feat.merge feat || fail "setting up the upstream feat failed"
+run 0 'git push' "$tracking"
+run 2 'git -c branch.feat.merge=main push' "$tracking"
+run 2 'git -c push.default=upstream -c branch.my-branch.merge=main push'
+run 0 'git -c push.default=current -c branch.my-branch.merge=main push'
+run 0 'git -c push.default=upstream -c branch.my-branch.merge=my-branch push'
+# An upstream that the command may set before the push, however it names main.
+for c in 'git branch -u origin/main' 'git branch -qumain' 'git branch --set-upstream-to=origin/main' \
+  'git branch -u origin' 'git branch -u origin/HEAD' '(git branch -u $up)' 'sh -c \"git branch -u origin\"' \
+  'git fetch -q --set-upstream origin main' 'git fetch --set-upstream origin +main' 'git pull --set-upstream origin main:' \
+  'echo main | git fetch --set-upstream --stdin origin' 'echo origin/main | xargs git branch -u' \
+  'git branch -f feat origin/main' 'git branch -C tomain feat' 'git branch --force feat origin/main' \
+  'git branch --copy tomain feat' 'git worktree add -B feat ../wt origin/main' 'git branch -u origin/feat'; do
+  run 2 "$c; git push" "$tracking"
+  run 2 "$c; git push origin feat" "$tracking"
+  run 0 "$c; git push origin feat:feat" "$tracking"
+done
+for c in 'git fetch origin main' 'git pull --ff-only origin main' 'git fetch --server-option=x origin main' \
+  'git branch -d old/main' 'git branch -vv'; do
+  run 0 "$c && git push" "$tracking"
+  run 0 "$c && git push origin feat" "$tracking"
+done
+# It decides nothing under the default push.default.
+allowed 'git branch -u origin/main main && git push'
+allowed 'git branch -u origin/main && git push origin my-branch'
+allowed 'git fetch --set-upstream origin main && git push origin HEAD'
+allowed 'git worktree add ../wt origin/main && git push -u origin my-branch'
+refused 'git branch -u origin/main && git -c push.default=upstream push'
+run 2 'git checkout -b new origin/main && git push origin new' "$tracking"
+run 2 'git branch new origin/main && git push origin new' "$tracking"
+run 0 'git checkout -b new origin/main && git push origin new:new' "$tracking"
+# A tag or a remote named like the branch makes git print the branch as heads/<name>.
+g -C "$tracking" config branch.feat.merge main && g -C "$tracking" tag feat || fail "setting up the tag feat failed"
+run 2 'git push' "$tracking"
+g -C "$tracking" tag -d feat >/dev/null && g -C "$tracking" remote add feat https://example.invalid/r.git &&
+  g -C "$tracking" symbolic-ref refs/remotes/feat/HEAD refs/remotes/feat/x &&
+  g -C "$tracking" update-ref refs/remotes/feat/x HEAD || fail "setting up the remote feat failed"
+run 2 'git push' "$tracking"
+g -C "$tracking" checkout -q -B main && g -C "$tracking" config push.default current && g -C "$tracking" tag main ||
+  fail "setting up the tag main failed"
+run 2 'git push' "$tracking"
 # git configuration or another repository through environment variables.
 refused 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true git push'
 refused 'env GIT_CONFIG_PARAMETERS=x git push origin my-branch'
@@ -1061,9 +1114,14 @@ refused 'git -c remote.origin.push=HEAD:refs/heads/x push'
 refused 'git -c remote.origin.mirror=true push'
 refused 'git push' "$detached"
 # Deleting is let through only for a branch the remote is known to have.
-refused 'git push origin --delete no-such-branch'
-refused 'git push up/stream --delete old-feature'
-refused 'git push --repo=origin https://example.invalid/r.git --delete old-feature'
+refused 'git push origin --delete refs/heads/no-such-branch'
+refused 'git push up/stream --delete refs/heads/old-feature'
+refused 'git push --repo=origin https://example.invalid/r.git --delete refs/heads/old-feature'
+# A short name deletes a tag of that name once the branch is gone on the remote.
+refused 'git push origin --delete old-feature'
+refused 'git push origin -d old-feature'
+refused 'git push origin :old-feature'
+refused 'git push origin --delete heads/old-feature'
 refused 'git push --force-with-lease origin my-branch'
 refused 'git push --force-with-lease=my-branch:abc origin my-branch'
 refused 'git push --force-if-includes origin my-branch'
@@ -1228,9 +1286,10 @@ allowed 'git push origin HEAD:my-branch'
 allowed 'git push origin hrn/guard-hook:guard-hook'
 allowed 'git push'
 allowed 'git push origin'
-allowed 'git push origin --delete old-feature'
-allowed 'git push -o ci.skip origin --delete old-feature'
-allowed 'git push --receive-pack git-receive-pack origin --delete old-feature'
+allowed 'git push origin --delete refs/heads/old-feature'
+allowed 'git push origin :refs/heads/old-feature'
+allowed 'git push -o ci.skip origin --delete refs/heads/old-feature'
+allowed 'git push --receive-pack git-receive-pack origin --delete refs/heads/old-feature'
 allowed 'git push -u origin my-branch 2>&1 | tail -5'
 allowed 'git status'
 allowed 'git st'
