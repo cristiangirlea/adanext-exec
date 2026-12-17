@@ -1918,6 +1918,27 @@ api_seen() {
   esac
   return 1
 }
+# spells_query: the command text holds a GraphQL query: query or mutation with what may follow it, or
+# an anonymous { where an assignment, a here-string or a heredoc starts. Blanks are squeezed, the
+# value of a joined --jq= or --template= does not count, and neither does JSON ({").
+spells_query() {
+  sc=$cmd
+  for so in --jq= -q= --template= -t=; do
+    while :; do case $sc in *" $so"?*) sc=${sc%%" $so"*}\ ${sc#*" $so"?} ;; *) break ;; esac; done
+  done
+  si=$IFS IFS=' 	'$nl
+  set -- $sc
+  IFS=' '
+  sc=$*
+  IFS=$si
+  case $sc in
+    *query'{'* | *query'('* | *query\ [A-Za-z_\{\(]*'{'* | \
+      *mutation'{'* | *mutation'('* | *mutation\ [A-Za-z_\{\(]*'{'* | \
+      *=[\'\"]'{'[!\"]* | *=[\'\"]\ '{'* | *=\ [\'\"]'{'[!\"]* | *=\ [\'\"]\ '{'* | *@[\'\"]\ '{'* | \
+      *'<<'*[A-Za-z_\'\"]\ '{'[!\"]*) return 0 ;;
+  esac
+  return 1
+}
 # check_api ARGS: a call that writes (-X/--method other than GET, or fields, which make it a POST)
 # on a release, a git ref, a merge, a file's content, a branch or a ruleset, or on an endpoint the hook
 # cannot see, is refused. The endpoint is the
@@ -1938,9 +1959,25 @@ check_api() {
   while [ $# -gt 0 ]; do
     t=$1
     shift
+    # -i takes no value, so gh reads -iXPOST as -i -XPOST.
+    while :; do case $t in -i?*) t=-${t#-i} ;; *) break ;; esac; done
+    case $t in
+      -[fF] | --field | --raw-field) fv=${1-} ;;
+      -[fF]*) fv=${t#-?} fv=${fv#=} ;;
+      --field=* | --raw-field=*) fv=${t#*=} ;;
+      *) fv= ;;
+    esac
+    # A query whose start cannot be seen counts as one from a file, unless the command spells one.
+    case $fv in
+      '$'* | %* | query=%*) spells_query || gfile=1 ;;
+      query=*'$'*) case ${fv%%'$'*} in *[\{\(]*) ;; *) spells_query || gfile=1 ;; esac ;;
+      query=*) [ -z "$xtok" ] || case $fv in
+        *"$xtok"*) case ${fv%%"$xtok"*} in *[\{\(]*) ;; *) gfile=1 ;; esac ;;
+      esac ;;
+    esac
     case $t in
       -X | --method) method=${1-}; [ $# -gt 0 ] && shift ;;
-      -X*) method=${t#-X} ;;
+      -X*) method=${t#-X} method=${method#=} ;;
       --method=*) method=${t#*=} ;;
       -f | -F | --field | --raw-field | --input) fields=1; [ $# -gt 0 ] && shift ;;
       -f* | -F* | --field=* | --raw-field=* | --input=*) fields=1 ;;
@@ -1952,10 +1989,11 @@ check_api() {
   done
   case $ep in *'$'* | *%*) hidden=1 ;; esac
   lower "$ep"
-  case $lc$gfile in
-    graphql1 | */graphql1) refuse "gh api graphql with a query from a file, which the hook does not read" ;;
+  gq=${lc%%[?#]*}
+  case ${gq%/}$gfile in
+    graphql1 | */graphql1) refuse "gh api graphql with a query the hook does not see: write it in the command" ;;
   esac
-  case ${lc%%\?*} in
+  case ${gq%/} in
     *releases* | *git/refs* | */pulls/*/merge | */merges | */merge-upstream | */contents/* | */branches/* | */rulesets*) target=1 ;;
   esac
   lower "$method"
