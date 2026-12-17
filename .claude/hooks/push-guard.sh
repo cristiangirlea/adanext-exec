@@ -620,8 +620,8 @@ check_env() {
 }
 # nest FUNC ARGS: runs a check in a subshell, as the checks share their variables. A refusal
 # stands, and what the checked text changes still counts after it: chg is w (settings) or m (the
-# branch), ghwrote a gh alias, nd the directory, for eval, and a shell in it reads this command's
-# input. The status is 10 and 1, 2, 4, 8 and 16.
+# branch), ghwrote a gh alias, nd the directory, for eval, a shell in it reads this command's input,
+# and track an upstream. The status is 10 and 1, 2, 4, 8, 16 and 32.
 nest() {
   (
     chg= odir=$dir shin=
@@ -631,14 +631,16 @@ nest() {
     case $chg in w) ns=$((ns + 1)) ;; m) ns=$((ns + 2)) ;; esac
     [ -z "$ghwrote" ] || ns=$((ns + 4))
     [ -z "$shin" ] || ns=$((ns + 16))
+    [ -z "$track" ] || ns=$((ns + 32))
     exit "$ns"
   )
   ns=$?
   case $ns in
-    1[0-9] | 2[0-9] | 3[0-9] | 40) ;;
+    [1-6][0-9] | 7[0-2]) ;;
     *) [ "$ns" -ne 0 ] || ns=1; exit "$ns" ;;
   esac
   nd= nin=
+  [ "$ns" -lt 42 ] || track=1 ns=$((ns - 32))
   [ "$ns" -lt 26 ] || nin=1 ns=$((ns - 16))
   [ "$ns" -lt 18 ] || nd=1 ns=$((ns - 8))
   [ "$ns" -lt 14 ] || ghwrote=1 ns=$((ns - 4))
@@ -650,9 +652,9 @@ nest() {
 }
 # afar FUNC ARGS: runs a check of what another machine runs, whose settings and branch are not ours.
 afar() {
-  kw=$wrote km=$moved kc=$chg kg=$ghwrote
+  kw=$wrote km=$moved kc=$chg kg=$ghwrote kt=$track
   "$@"
-  wrote=$kw moved=$km chg=$kc ghwrote=$kg
+  wrote=$kw moved=$km chg=$kc ghwrote=$kg track=$kt
   [ -z "$shin" ] || shin=2
 }
 # as_lang LANG TEXT: checks TEXT as commands of LANG; for nest.
@@ -1386,23 +1388,25 @@ check_git() {
     tag) refuse "git tag: tags are the owner's" ;;
     config) check_config "$@" ;;
     remote) check_remote "$@" ;;
-    checkout | switch | branch | symbolic-ref) check_move "$sub" "$@" ;;
+    checkout | switch | symbolic-ref) check_move "$sub" "$@" ;;
+    branch) check_track "$sub" "$@"; check_move "$sub" "$@" ;;
+    fetch | pull | worktree) check_track "$sub" "$@" ;;
     rebase | bisect | submodule) check_runs "$sub" "$@" ;;
     # Built-in commands: git never lets an alias replace one. Those that some gits lack (gui,
     # send-email, refs) or let an alias replace (whatchanged) are not here.
     add | am | annotate | apply | archive | blame | bundle | cat-file | check-attr | \
       check-ignore | check-mailmap | check-ref-format | checkout-index | cherry | cherry-pick | clean | \
       clone | column | commit | commit-graph | commit-tree | count-objects | credential | describe | \
-      diff | diff-files | diff-index | diff-tree | difftool | fast-export | fast-import | fetch | fetch-pack | \
+      diff | diff-files | diff-index | diff-tree | difftool | fast-export | fast-import | fetch-pack | \
       fmt-merge-msg | for-each-ref | format-patch | fsck | gc | grep | \
       hash-object | help | index-pack | init | interpret-trailers | log | ls-files | ls-remote | \
       ls-tree | mailinfo | mailsplit | maintenance | merge | merge-base | merge-file | merge-index | merge-tree | \
       mergetool | mktree | multi-pack-index | mv | name-rev | notes | pack-objects | pack-refs | patch-id | prune | \
-      prune-packed | pull | range-diff | read-tree | reflog | repack | replace | \
+      prune-packed | range-diff | read-tree | reflog | repack | replace | \
       rerere | reset | restore | rev-list | rev-parse | revert | rm | shortlog | show | show-branch | \
       show-index | show-ref | sparse-checkout | stage | stash | status | stripspace | unpack-file | \
       unpack-objects | update-index | update-ref | update-server-info | var | verify-commit | verify-pack | \
-      verify-tag | version | worktree | write-tree) ;;
+      verify-tag | version | write-tree) ;;
     *) check_alias "$sub" "$@" ;;
   esac
 }
@@ -1441,6 +1445,18 @@ check_remote() {
   while [ $# -gt 0 ]; do
     case $1 in rename | --m*) wrote=1 chg=w ;; esac
     shift
+  done
+}
+# check_track SUB ARGS: notes a command that can write a branch's upstream, which decides where a push
+# under push.default=upstream goes; check_upstream reads it.
+check_track() {
+  ts=$1
+  shift
+  for t; do
+    case $ts$t in
+      branch-[!-]*[ucCft]* | branch-[ucCft]* | branch--se* | branch--tr* | branch--forc* | branch--cop* | fetch--set* | pull--set* | worktreeadd)
+        track=1 ;;
+    esac
   done
 }
 # check_move SUB ARGS: adds to moved the branch git checkout, switch, branch -m or symbolic-ref HEAD
@@ -1674,21 +1690,27 @@ check_refspec() {
   full=$(git_in_dir rev-parse --symbolic-full-name "$src")
   lower "$src $full"
   case $lc in *refs/tags/*) refuse "git push $r pushes a tag" ;; esac
-  # Under push.default=upstream (or tracking), a branch without a destination goes to the branch
-  # it merges from.
-  [ -n "$dst" ] || case $full in refs/heads/?*)
-    cfg_get --get push.default
-    lower "$cv"
-    case $lc in upstream | tracking)
-      cfg_get --get-all "branch.${full#refs/heads/}.merge"
-      oifs=$IFS IFS=$nl
-      for m in $cv; do check_dst "$m" "$r"; done
-      IFS=$oifs ;;
-    esac ;;
-  esac
+  # For a name that is nothing here yet, git prints the name itself.
+  [ -n "$dst" ] || case $full in refs/heads/?*) check_upstream "${full#refs/heads/}" "$r" ;; refs/*) ;; *) check_upstream '' "$r" ;; esac
   # Without a destination, git pushes to the source's own full name.
   [ -n "$dst" ] || dst=${full:-$src}
   check_dst "$dst" "$r"
+}
+# check_upstream BRANCH REFSPEC: under push.default=upstream (or tracking), a branch pushed without a
+# destination goes to the branch it merges from. BRANCH is empty when the repository has no such
+# branch yet; an upstream that the command itself sets, by making or checking out a branch, is not
+# to be seen here.
+check_upstream() {
+  cfg_get --get push.default
+  lower "$cv"
+  case $lc in upstream | tracking) ;; *) return 0 ;; esac
+  last_move
+  [ -n "$1" ] && [ -z "$mb$track" ] ||
+    refuse "push.default=upstream decides where git push $2 goes: push before the command changes the branch or its upstream, or name the destination (src:dst)"
+  cfg_get --get-all "branch.$1.merge"
+  oifs=$IFS IFS=$nl
+  for m in $cv; do check_dst "$m" "$2"; done
+  IFS=$oifs
 }
 # check_dst REF REFSPEC: git reads a destination without refs/ as refs/<dst> first, so heads/main is
 # main and tags/x a tag; a bare name that the remote holds as a tag goes to that tag.
@@ -1703,9 +1725,11 @@ check_dst() {
   esac
   return 0
 }
-# check_deletion REF: deleting is let through only for a branch the remote is known to have.
+# check_deletion REF: deleting is let through only for a branch the remote is known to have, by its
+# full name: with a short one git deletes a tag of that name once the branch is gone there.
 check_deletion() {
   check_dst "$1" ":$1"
+  case $1 in refs/heads/?*) ;; *) refuse "a short name ($1) can delete a tag: write refs/heads/${1#heads/}" ;; esac
   case $remote in '' | */* | *:* | *\\*) refuse "cannot tell what deleting $1 on $remote removes" ;; esac
   git_in_dir show-ref --verify --quiet "refs/remotes/$remote/${1#refs/heads/}" ||
     refuse "deleting $1: it is not a known branch of $remote"
@@ -1714,24 +1738,23 @@ check_deletion() {
 # check_bare: a git push without a refspec goes where git's configuration says; ask git.
 check_bare() {
   moved_main "a bare git push"
-  b=$(current_branch) || refuse "a bare git push from a detached or unreadable HEAD"
+  # The full name: git shortens it to heads/<branch> when a tag or a remote has the same name.
+  b=$(git_in_dir rev-parse --symbolic-full-name HEAD)
+  case $b in refs/heads/?*) b=${b#refs/heads/} ;; *) refuse "a bare git push from a detached or unreadable HEAD" ;; esac
   lower "$b"
   [ "$lc" = main ] && refuse "git push from main pushes main"
   cfg_get --get-regexp '^push\.default$|^remote\..*\.push$'
   lower "$cv"
   case "$nl$lc$nl" in *"${nl}push.default matching$nl"*) refuse "push.default=matching pushes main too" ;; esac
   case $lc in *.push\ *) refuse "a remote.<name>.push setting decides what a bare git push sends" ;; esac
-  if [ -n "$mb" ]; then
-    case "$nl$lc$nl" in *"${nl}push.default upstream$nl"* | *"${nl}push.default tracking$nl"*)
-      refuse "push.default=upstream decides where a bare git push goes from the branch the command checks out" ;;
-    esac
-  fi
   # git reads a valueless key, yes, on and any non-zero number as true: let it normalise them,
   # and refuse when it cannot.
   if cfg_get --get-regexp '^remote\..*\.mirror$'; then
     cfg_get --type=bool --get-regexp '^remote\..*\.mirror$'
     case "$nl$cv$nl" in *" true$nl"*) refuse "a mirror remote pushes every ref" ;; esac
   fi
+  # @{push} is unset when the upstream is a short name (main) or has no copy under refs/remotes.
+  check_upstream "$b" "from $b"
   p=$(git_in_dir rev-parse --abbrev-ref --symbolic-full-name '@{push}') || return 0
   lower "$p"
   case $lc in */main) refuse "git push from $b goes to $p" ;; esac
@@ -1952,7 +1975,7 @@ check_api() {
 }
 
 main() {
-  depth=0 fromstdin=0 xtok= xout= pstk= pdir= gopts= copts= wrote= moved= chg= ghwrote=
+  depth=0 fromstdin=0 xtok= xout= pstk= pdir= gopts= copts= wrote= track= moved= chg= ghwrote=
   if [ -z "$loaded" ]; then
     case $input in *'\u'* | *'\\\n'*) refuse "the hook could not read this command, and an escape or a line join can spell anything" ;; esac
     mentions "$input" && refuse "the hook could not read this command, and it mentions a push, a tag, a release, a merge or the API"

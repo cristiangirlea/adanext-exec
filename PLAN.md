@@ -90,6 +90,14 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-17: #97 (PR #98). Under `push.default=upstream` a bare `git push` is checked against the upstream
+  itself, as `git push origin feat` already was: git's `@{push}` is unset for a short name (`main`) or
+  an upstream without a copy under `refs/remotes`. The branch is read by its full name, as a tag or a
+  remote of the same name makes git shorten it to `heads/<branch>`. Under that setting only, after a
+  command that makes or checks out a branch or can write an upstream (`git branch -u`, `git fetch
+  --set-upstream`, `git worktree add`), a push has to name its destination (`src:dst`). A branch is
+  deleted by its full name (`refs/heads/x`), as a short one deletes a tag of that name once the branch
+  is gone on the remote.
 - 2026-12-17: #94 (PR #95). Gaps reported in the repositories that carry a copy of the push guard. A
   destination without `refs/` is read as git reads it: `heads/main` is main, `tags/x` a tag, and a
   bare name that is a tag here is refused. A `cd` in a part of a pipeline or in a background job is
