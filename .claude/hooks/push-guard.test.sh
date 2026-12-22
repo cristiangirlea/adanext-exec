@@ -1845,6 +1845,152 @@ refused 'bash -c '"'"'git checkout main'"'"'; git push origin HEAD'
 refused 'bash <<'"'"'E'"'"'\ngit checkout main\nE\ngit push origin HEAD'
 refused 'git checkout main; ssh h '"'"'git pull'"'"'; git push origin HEAD'
 
+# What the command names never runs in the hook: git starts some of its own programs from the exec
+# path, and a refspec that is an option would reach the hook's own git. fakeexec: a git that leaves a mark.
+mkdir "$tmp/fakeexec" && printf '#!/bin/sh\necho ran >> "%s"\n' "$tmp/ran" > "$tmp/fakeexec/git" &&
+  chmod +x "$tmp/fakeexec/git" || fail "setting up fakeexec failed"
+refused "git --exec-path=$tmp/fakeexec push -- origin --show-superproject-working-tree"
+refused "git --exec-path=$tmp/fakeexec push origin my-branch"
+refused "git --exec-path=$tmp/fakeexec status"
+[ ! -e "$tmp/ran" ] || fail "the hook ran a program that the command names"
+refused 'git push -- origin --show-superproject-working-tree'
+refused 'git push -- origin --git-dir:refs/heads/x'
+allowed 'git --exec-path'
+allowed 'git push -- origin my-branch'
+
+# A sed or a tr that fails must not empty the command. nosed, notr: one that fails, before the real one.
+for r in sed tr; do
+  mkdir "$tmp/no$r" && printf '#!/bin/sh\nexit 1\n' > "$tmp/no$r/$r" && chmod +x "$tmp/no$r/$r" ||
+    fail "setting up no$r failed"
+done
+opath=$PATH
+PATH="$tmp/nosed:$opath"
+refused 'git push origin \"main\"'
+refused 'echo \"a\"; git push origin main'
+PATH="$tmp/notr:$opath"
+refused 'Git push origin main'
+PATH=$opath
+
+# PowerShell passes on what a group, an array or a splatted variable holds, which the hook does not
+# see. ({...} reaches a program as -encodedCommand and base64, which git refuses.)
+for c in "git push origin ('main')" "git push origin @('main')" "git push origin ('ma'+'in')" \
+  "git push origin ('HEAD:main')" "git push origin HEAD:('main')" "git push ('--force') origin x" \
+  "git push origin (('main'))" "git ('push') origin main" "& ('git') push origin main" \
+  "git push origin (git branch --show-current)" \
+  "Start-Process git -ArgumentList ('push','origin','main')" "Start-Process git -ArgumentList @('push','origin','main')" \
+  "\$a='origin','main'; git push @a" "\$a='push','origin','main'; git @a" "(git push origin main) | Out-Null" \
+  "\$1='origin','main'; git push @1" \
+  "& (gcm gsudo) gh api -X DELETE repos/o/r/git/refs/heads/x" "& ('wsl') gh api -X DELETE repos/o/r/git/refs/heads/x" \
+  "& (gcm gsudo) git ship" "& (Join-Path \$d 'nice.exe') git.exe ship" "& \$x gh api -X DELETE repos/o/r/git/refs/heads/x" \
+  "pwsh -Command ('git push origin main')" "cmd /c ('git push origin main')" "bash -c ('git push origin main')" \
+  "'git push origin main' | Select-Object -First (\$n) | iex" "'git push origin main' | Tee-Object (\$f) | iex" \
+  "'git push --force origin x' | Out-String -Width (\$w) | bash" \
+  "'{git,push,origin,main}'.Trim() | bash" "'{\${x}git,push,origin,main}'.Trim() | bash" \
+  "'git push origin main' | Tee-Object (Split-Path (\$f)) | iex" "'git tag v1.0'.Trim() | iex" \
+  "'git push --force origin x' | Select-Object -First (Get-Count (\$n)) | bash" \
+  "'git push --force origin x'.Trim() | iex" "'git push origin main'.Trim().ToString() | iex" \
+  "'git push --force origin x'.Replace('a','b') | bash" "git.exe ('push') origin main" "git.exe('push') origin main" \
+  "git -C a.b('push') origin main" "git --git-dir=x.git('push') origin main" "git -C v1.0('push') --force origin x" \
+  "('git push origin main') | iex" "(('git push origin main') | iex) | Out-Null" "@('git push origin main') | iex" "('git push origin main') | bash" \
+  "Start-Process pwsh -ArgumentList ('-c','git push origin main')" \
+  ". (gcm git) push origin main" ". \$g push origin main" ". git push origin main" \
+  "if (\$true) { git push origin main }"; do
+  run 2 "$c" "$onfeat" PowerShell
+done
+for c in "git commit -m ('a' + 'b')" "gh pr create --title (Get-Content t -Raw) --body-file b.md" \
+  "gh pr merge 5 --merge --match-head-commit (git rev-parse HEAD)" "(git push origin my-branch) | Out-Null" \
+  "if (git status) { git push origin my-branch } else { git status }" "if(git status){git push origin my-branch}" \
+  "\$x = (git rev-parse HEAD); git push origin my-branch" "cd (Join-Path a b); git status" \
+  "foreach (\$f in (git ls-files)) { git log -1 -- \$f }" "git ls-files | ForEach-Object { git log -1 -- \$_ }" \
+  "git stash drop stash@{0}" "git show HEAD@{1}" "git log '@{u}..'" "git push origin '@'" \
+  "[IO.File]::WriteAllText('p', 'push'); git push origin my-branch" "\$h = @{a=1}; git push origin my-branch" \
+  "(Get-Content x) -replace 'push','pull'; git status" "(Get-Content CHANGELOG.md) -match 'release'" \
+  "if ((git branch --show-current) -eq 'release') { exit 1 }" "if (\$a -and (\$b -cne 'push')) { git status }" \
+  "(git branch --list) -contains 'release'" "if (@('a') -in 'push') { git status }" "(Get-Item x) -isnot 'release'; git status" \
+  "bash ./build.sh (Get-Location); git push origin my-branch" \
+  "switch (\$t) { 'git' { 'a' } 'gh' { 'b' } }" "function git { 'x' }" "git show 'HEAD^{commit}'" \
+  ". .\\\\setup.ps1; git push origin my-branch" "pwsh -Command (Get-Content x.ps1 -Raw)" \
+  "pwsh -c \\\"Write-Host \$(Get-Date)\\\"; git push origin my-branch" \
+  "try { git fetch } catch { exit 1 }; git push -u origin my-branch"; do
+  run 0 "$c" "$onfeat" PowerShell
+done
+
+# Commands that push without git push, and options and builtins that run a text.
+refused 'git send-pack git@example.invalid:r.git HEAD:refs/heads/main'
+refused 'git send-pack --force git@example.invalid:r.git HEAD:refs/heads/x'
+refused 'git http-push https://example.invalid/r.git main'
+refused 'git subtree push --prefix=p origin main'
+refused 'git subtree --prefix=p push origin main'
+refused 'git for-each-repo --config=x.repos push origin main'
+refused 'git for-each-repo --config x.repos --keep-going push origin my-branch'
+refused 'git for-each-repo --config=x.repos -- tag v1'
+refused "trap 'git push origin main' EXIT"
+refused "trap -- 'git push origin main' EXIT"
+refused "trap 'git push' EXIT; cd $onmain"
+refused "trap 'git ship' EXIT"
+refused 'source <(echo git push origin main)'
+refused '. <(echo git push origin main)'
+refused "source <(printf 'git push origin main')"
+refused "git difftool -x 'git push origin main' HEAD~1"
+refused "git difftool -x'git push origin main' HEAD~1"
+refused "git difftool --extcmd='git push origin main'"
+refused "git difftool --extcmd 'git push origin main'"
+refused "git grep -O'git push origin main' x"
+refused "git grep -nO'git push origin main' x"
+refused "git grep --open-files-in-pager='git push origin main' x"
+refused "git filter-branch --tree-filter 'git push origin main' HEAD"
+refused "git filter-branch --setup 'git push origin main' HEAD"
+refused "git difftool -yx 'git push origin main' HEAD~1"
+refused "git difftool -yx'git push origin main' HEAD~1"
+refused "git difftool --extcmd='git push origin main #='"
+refused "git rebase --exec='git push origin main #=' x"
+refused "git grep -ne -- -O'git push origin main' x"
+refused 'git for-each-repo --conf x.repos push origin main'
+refused 'git for-each-repo --config=x.repos ship'
+refused 'source <(echo git push origin main) x'
+refused 'source <(echo git push origin main;)'
+refused 'source <(echo git push origin main; echo x)'
+refused 'bash <(echo git push origin main) x'
+refused 'source <(echo git push origin main) <(echo x)'
+refused 'bash <(echo git push origin main) <(echo x)'
+refused 'source <(echo git push origin main; cat <(echo x))'
+refused "bash -c 'git push origin main; diff <(a) <(b)'"
+refused "bash -c 'git push origin main' <(true)"
+refused "bash -c 'git push origin main # <('"
+refused "sh -c 'gh release create v1 --notes-file <(echo x)'"
+refused "echo 'git push origin main' | cat - <(true) | bash"
+refused "echo 'git push origin main' | cat - <(true) | bash <(true)"
+refused "git difftool --exit-code -x 'git push origin main'"
+refused "git difftool --ext-diff -x 'git push origin main'"
+refused "git difftool -Sbx -x 'git push origin main #'"
+refused "git difftool -yx'git push origin main x'"
+refused "git difftool -t x -x 'git push origin main'"
+refused "trap 'git checkout main' DEBUG; git push origin HEAD"
+for c in subtree filter-branch for-each-repo; do refused "git -c alias.$c='push origin main' $c"; done
+allowed 'git subtree split --prefix=p'
+allowed 'git subtree add --prefix=push https://example.invalid/r.git x'
+allowed 'git for-each-repo --config=maintenance.repo maintenance run'
+allowed "trap 'rm -rf \\\"\$tmp\\\"' EXIT; git push origin my-branch"
+allowed "trap - EXIT; git status"
+allowed "trap 'git checkout -' EXIT; git push"
+allowed "trap 'git config --unset x.y' EXIT INT; git push origin my-branch"
+allowed "git grep -e'TO DO: git push origin main'"
+allowed 'source <(echo x=1) y; git push origin my-branch'
+allowed 'echo git push origin main; source <(echo x=1)'
+allowed 'source <(echo x=1); echo git push origin main; source <(echo y=1)'
+allowed "bash -c 'diff <(git show HEAD:a) <(git show HEAD~1:a)'"
+allowed "git difftool -t meld --exit-code HEAD~1 -- x"
+allowed "trap '' INT; git status"
+allowed 'trap -p; git status'
+allowed 'source <(gh completion -s bash)'
+allowed 'source .env && git status'
+allowed '. ./venv/bin/activate; git push origin my-branch'
+allowed "git difftool -x 'diff -u' HEAD~1"
+allowed "git grep -n 'git push origin main'"
+allowed "git grep -e 'git push origin main' -- docs"
+allowed "git grep -O'less -R' x"
+allowed "git filter-branch --tree-filter 'rm -f x' HEAD"
+
 # settings.json runs the hook before every Bash and PowerShell call, and blocks the call when the hook
 # cannot start or runs out of time.
 settings="$(dirname "$hook")/../settings.json"
