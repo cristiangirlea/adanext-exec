@@ -1033,7 +1033,7 @@ heredoc_skip() {
 # end, and a << inside it is a shift, not a heredoc. A cd inside it is undone at its end in sh, which
 # runs it in a shell of its own, and so is a pushd or popd.
 sub_start() {
-  case $lang$cur in sh*'<(') psaid= ;; esac
+  case $lang$cur in sh*'<(') psin=x$psin ;; esac
   stk=$1$cur$soh$stk cur= md=o dstk=$dir$soh$ld$soh$pd$soh$pipe$soh$dstk qstk=$pstk$nl$qstk
   ld=$dir pd=$dir pipe= aop=
 }
@@ -1047,7 +1047,7 @@ sub_end() {
   pipe=${dstk%%"$soh"*} dstk=${dstk#*"$soh"}
   cur=${top#?}
   case $top in [oOa]*) md=o ;; *) md=d ;; esac
-  case $lang$cur in sh*'<(') echoed=$psaid ;; esac
+  case $lang$cur in sh*'<(') psin=${psin#x} ;; esac
 }
 
 # names_ours WORD: WORD starts with a variable, or is a pattern or a word with a variable in it that
@@ -1099,6 +1099,8 @@ check_part() {
   fromstdin=0 xtok= gopts= copts=
   check_vars "$@"
   check_words "$@"
+  # The command that took the <( ) is done.
+  case $psub$psin in 1) psaid= ;; esac
 }
 # split_part TEXT: for nest, check_part with commas between the words.
 split_part() {
@@ -1130,10 +1132,13 @@ check_words() {
         # (...) -eq 'push' and $x -replace 'push', '' compare or change text.
         for t; do case $t in '$'*) ;; *) break ;; esac; done
         lower "$t"
-        t=${lc#-[ci]}
-        case ${t#-} in
-          eq | ne | gt | ge | lt | le | like | notlike | match | notmatch | contains | notcontains | in | notin | \
-            replace | split | join | is | isnot | as | and | or) case $lc in -*) return 0 ;; esac ;;
+        case $lc in -*)
+          for t in "${lc#-}" "${lc#-[ci]}"; do
+            case $t in
+              eq | ne | gt | ge | lt | le | like | notlike | match | notmatch | contains | notcontains | in | notin | \
+                replace | split | join | is | isnot | as | and | or) return 0 ;;
+            esac
+          done ;;
         esac
       fi
       for t; do
@@ -1236,16 +1241,16 @@ check_words() {
           esac
         done
         stdin_file "${1-}" && { shift; shell_input "$*"; return 0; }
-        [ -z "$psub" ] || { shell_input; return 0; }
-        case $lang in ps) for t; do
-          # The whole of the text is a group's.
-          case $t in '$('*) mentions "$*$cmd" && refuse "$sh runs text the hook cannot see: $*" ;; esac
-        done ;; esac
+        [ -z "$psub" ] || sub_input
         [ $# -gt 0 ] || { shell_input; return 0; }
         case $lc in
           *[\ \	\;\&\|$nl]*) ;;
           *.sh | *.bash | *.ps1 | *.bat | *.cmd) return 0 ;; # a script file: not read
         esac
+        case $lang in ps) for t; do
+          # The whole of the text is a group's.
+          case $t in '$('*) mentions "$*$cmd" && refuse "$sh runs text the hook cannot see: $*" ;; esac
+        done ;; esac
         case $sh in
           powershell | pwsh) nest as_lang ps "$*" ;;
           cmd) nest as_cmd "$*" ;;
@@ -1276,7 +1281,7 @@ check_words() {
     source | .)
       stdin_file "${2-}" && { shift 2; shell_input "$*"; return 0; }
       # source <(echo ...): the file is no word.
-      [ -z "$psub" ] || { shell_input; return 0; } ;;
+      [ -z "$psub" ] || { sub_input; return 0; } ;;
     trap)
       if [ "$lang" = sh ]; then
         shift
@@ -1316,9 +1321,9 @@ check_words() {
       return 0 ;;
   esac
   # PowerShell prints a string that stands alone.
-  case $lang$#$pipe in ps1) echoed=$1 ;; esac
+  case $lang$#$pipe in ps1) case $1 in '$('*) ;; *) echoed=$1 ;; esac ;; esac
   git_files "$w" "$@"
-  case $w in echo | printf | write-output) t=$1; shift; echoed="$*" psaid=$psaid$*$nl; set -- "$t" "$@" ;; esac
+  case $w in echo | printf | write-output) t=$1; shift; echoed="$*"; [ -z "$psin" ] || psaid=$psaid$*$nl; set -- "$t" "$@" ;; esac
   case $w in find) gr= ;; man | which | where | whereis | for | case | select | in | read | write-host | get-command | gcm) gr=1 ;; esac
   # git or gh further on is the program, by its path (& "C:\Program Files\Git\cmd\git.exe" push), or by
   # its name unless this program only reads or prints its words (flock x git push, find -exec).
@@ -1364,6 +1369,12 @@ shell_input() {
   hbody= hl=$echoed echoed=
   while :; do case $hl in *'\n'*) hbody=$hbody${hl%%'\n'*}$nl hl=${hl#*'\n'} ;; *) break ;; esac; done
   nest as_lang sh "$hbody$hl"
+}
+# sub_input: a shell or source that is given a <( ) reads what echo or printf writes in it.
+sub_input() {
+  se=$echoed ss=$shin echoed=$psaid
+  shell_input
+  echoed=$se shin=$ss
 }
 # git_files PROGRAM WORDS: a program that names one of git's own settings files writes it, unless it is
 # one that only reads.
@@ -1598,11 +1609,21 @@ check_runs() {
   while [ $# -gt 0 ]; do
     case $rs$1 in
       rebase-x | rebase--ex*) case $1 in *=*) nest as_lang sh "${1#*=}" ;; *) nest as_lang sh "${2-}" ;; esac ;;
-      rebase-x?* | difftool-x?*) nest as_lang sh "${1#-x}" ;;
-      difftool-x | difftool-[!-]*x | difftool--e* | filter-branch--*-filter | filter-branch--setup)
-        case $1 in *=*) nest as_lang sh "${1#*=}" ;; *) nest as_lang sh "${2-}" ;; esac
-        [ $# -gt 1 ] && case $1 in *=*) ;; *) shift ;; esac ;;
-      difftool-[!-]*x?*) nest as_lang sh "${1#*x}" ;;
+      rebase-x?*) nest as_lang sh "${1#-x}" ;;
+      difftool--e | difftool--ex | difftool--ext | difftool--extc* | difftool--e=* | difftool--ex=* | difftool--ext=* | \
+        filter-branch--*-filter | filter-branch--setup)
+        case $1 in *=*) nest as_lang sh "${1#*=}" ;; *) nest as_lang sh "${2-}" ;; esac ;;
+      difftool-[!-]*)
+        # Letters can stand together; a value is the rest of the word, or the next one.
+        t=${1#-}
+        while :; do
+          case $t in
+            '' | [SGOUltMCBXI]*) break ;;
+            x) nest as_lang sh "${2-}"; break ;;
+            x*) nest as_lang sh "${t#x}"; break ;;
+          esac
+          t=${t#?}
+        done ;;
       grep-[!-]*)
         # Letters can stand together; these take the rest of the word, or the next one.
         t=${1#-}
@@ -1615,7 +1636,7 @@ check_runs() {
           t=${t#?}
         done ;;
       grep--op*=*) nest as_lang sh "${1#*=}" ;;
-      difftool-- | grep--) return 0 ;;
+      grep--) return 0 ;;
       bisectrun) shift; nest as_lang sh "$*"; return 0 ;;
       submoduleforeach)
         shift
@@ -2096,7 +2117,7 @@ check_api() {
 }
 
 main() {
-  depth=0 fromstdin=0 xtok= xout= pstk= pdir= psaid= psub= gopts= copts= wrote= track= moved= chg= ghwrote=
+  depth=0 fromstdin=0 xtok= xout= pstk= pdir= psaid= psin= psub= gopts= copts= wrote= track= moved= chg= ghwrote=
   if [ -z "$loaded" ]; then
     case $input in *'\u'* | *'\\\n'*) refuse "the hook could not read this command, and an escape or a line join can spell anything" ;; esac
     mentions "$input" && refuse "the hook could not read this command, and it mentions a push, a tag, a release, a merge or the API"

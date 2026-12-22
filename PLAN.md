@@ -90,7 +90,7 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
-- 2026-12-22: #103 (PR #104). `git --exec-path=<dir>` and a refspec that starts with `-` are refused, as the
+- 2026-12-22: #103 (PR #105). `git --exec-path=<dir>` and a refspec that starts with `-` are refused, as the
   hook's own `git rev-parse` could be made to start a program from that folder. A `sed` or `tr` that
   fails refuses the command instead of emptying it. In PowerShell a `(...)`, `@(...)` or `@name`
   among a command's arguments counts as a variable, so a push has to spell its destination: `git push
@@ -99,8 +99,9 @@ Newest first.
   base64, which git refuses itself. `git send-pack`, `git
   http-push` and `git subtree push` are refused, and what `trap`, `source <(echo ...)`, `git
   for-each-repo`, `git difftool --extcmd`, `git grep -O` and `git filter-branch` run is checked. A push in a
-  `trap` is refused whatever its destination, as it runs later. Beyond the hook: a `source <(...)` of
-  anything but `echo` or `printf`, and a variable or group among `gh pr merge`'s arguments.
+  `trap` is refused whatever its destination, as it runs later. Refused though harmless: `pwsh -c
+  "$(...)"` or `$list += 'git', $x` beside a push or a git command. Beyond the hook: a `source <(...)` of
+  anything but `echo` or `printf`, a subshell's own `trap ... EXIT`, and #104.
 - 2026-12-17: #96 (PR #101). `TestProxyAuditsEachConnection` waits for each audit record before its next
   step and keeps the tunnel open until the clock has moved: a refusal is recorded after the client
   is answered, and on Windows a short tunnel can measure zero. The proxy is unchanged.

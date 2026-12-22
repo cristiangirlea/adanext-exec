@@ -1883,6 +1883,7 @@ for c in "git push origin ('main')" "git push origin @('main')" "git push origin
   "& (gcm gsudo) gh api -X DELETE repos/o/r/git/refs/heads/x" "& ('wsl') gh api -X DELETE repos/o/r/git/refs/heads/x" \
   "& (gcm gsudo) git ship" "& (Join-Path \$d 'nice.exe') git.exe ship" "& \$x gh api -X DELETE repos/o/r/git/refs/heads/x" \
   "pwsh -Command ('git push origin main')" "cmd /c ('git push origin main')" "bash -c ('git push origin main')" \
+  "('git push origin main') | iex" "@('git push origin main') | iex" "('git push origin main') | bash" \
   "Start-Process pwsh -ArgumentList ('-c','git push origin main')" \
   ". (gcm git) push origin main" ". \$g push origin main" ". git push origin main" \
   "if (\$true) { git push origin main }"; do
@@ -1897,6 +1898,8 @@ for c in "git commit -m ('a' + 'b')" "gh pr create --title (Get-Content t -Raw) 
   "[IO.File]::WriteAllText('p', 'push'); git push origin my-branch" "\$h = @{a=1}; git push origin my-branch" \
   "(Get-Content x) -replace 'push','pull'; git status" "(Get-Content CHANGELOG.md) -match 'release'" \
   "if ((git branch --show-current) -eq 'release') { exit 1 }" "if (\$a -and (\$b -cne 'push')) { git status }" \
+  "(git branch --list) -contains 'release'" "if (@('a') -in 'push') { git status }" "(Get-Item x) -isnot 'release'; git status" \
+  "bash ./build.sh (Get-Location); git push origin my-branch" \
   "switch (\$t) { 'git' { 'a' } 'gh' { 'b' } }" "function git { 'x' }" "git show 'HEAD^{commit}'" \
   ". .\\\\setup.ps1; git push origin my-branch" "pwsh -Command (Get-Content x.ps1 -Raw)" \
   "pwsh -c \\\"Write-Host \$(Get-Date)\\\"; git push origin my-branch" \
@@ -1940,6 +1943,20 @@ refused 'source <(echo git push origin main) x'
 refused 'source <(echo git push origin main;)'
 refused 'source <(echo git push origin main; echo x)'
 refused 'bash <(echo git push origin main) x'
+refused 'source <(echo git push origin main) <(echo x)'
+refused 'bash <(echo git push origin main) <(echo x)'
+refused 'source <(echo git push origin main; cat <(echo x))'
+refused "bash -c 'git push origin main; diff <(a) <(b)'"
+refused "bash -c 'git push origin main' <(true)"
+refused "bash -c 'git push origin main # <('"
+refused "sh -c 'gh release create v1 --notes-file <(echo x)'"
+refused "echo 'git push origin main' | cat - <(true) | bash"
+refused "echo 'git push origin main' | cat - <(true) | bash <(true)"
+refused "git difftool --exit-code -x 'git push origin main'"
+refused "git difftool --ext-diff -x 'git push origin main'"
+refused "git difftool -Sbx -x 'git push origin main #'"
+refused "git difftool -yx'git push origin main x'"
+refused "git difftool -t x -x 'git push origin main'"
 refused "trap 'git checkout main' DEBUG; git push origin HEAD"
 for c in subtree filter-branch for-each-repo; do refused "git -c alias.$c='push origin main' $c"; done
 allowed 'git subtree split --prefix=p'
@@ -1951,6 +1968,10 @@ allowed "trap 'git checkout -' EXIT; git push"
 allowed "trap 'git config --unset x.y' EXIT INT; git push origin my-branch"
 allowed "git grep -e'TO DO: git push origin main'"
 allowed 'source <(echo x=1) y; git push origin my-branch'
+allowed 'echo git push origin main; source <(echo x=1)'
+allowed 'source <(echo x=1); echo git push origin main; source <(echo y=1)'
+allowed "bash -c 'diff <(git show HEAD:a) <(git show HEAD~1:a)'"
+allowed "git difftool -t meld --exit-code HEAD~1 -- x"
 allowed "trap '' INT; git status"
 allowed 'trap -p; git status'
 allowed 'source <(gh completion -s bash)'
