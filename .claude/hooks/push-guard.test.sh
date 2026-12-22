@@ -1887,6 +1887,7 @@ for c in "git push origin ('main')" "git push origin @('main')" "git push origin
   "'git push --force origin x' | Out-String -Width (\$w) | bash" \
   "'git push --force origin x'.Trim() | iex" "'git push origin main'.Trim().ToString() | iex" \
   "'git push --force origin x'.Replace('a','b') | bash" "git.exe ('push') origin main" "git.exe('push') origin main" \
+  "git -C a.b('push') origin main" "git --git-dir=x.git('push') origin main" "git -C v1.0('push') --force origin x" \
   "('git push origin main') | iex" "(('git push origin main') | iex) | Out-Null" "@('git push origin main') | iex" "('git push origin main') | bash" \
   "Start-Process pwsh -ArgumentList ('-c','git push origin main')" \
   ". (gcm git) push origin main" ". \$g push origin main" ". git push origin main" \

@@ -787,16 +787,7 @@ check_cmd() {
       d\() case $cur in *'$') cur=$cur$ch; sub_start d ;; *) cur=$cur$ch ;; esac ;;
       o\()
         # What PowerShell's (...) and @(...) add to the command around them cannot be seen.
-        # They are a word of their own, but for a method's ('...'.Trim()).
-        case $lang$cur in
-          ps*'$') ;;
-          ps*)
-            t=${cur##*[.:]}
-            case $t in
-              "$cur" | '' | *[!A-Za-z0-9_]* | [Ee][Xx][Ee] | [Cc][Mm][Dd]) cur="${cur%@} \$" ;;
-              *) cur=$cur\$ ;;
-            esac ;;
-        esac
+        case $lang$cur in ps*'$') ;; ps*) cur="${cur%@} \$" ;; esac
         # A ( straight after another one, as in $(( or ((, opens arithmetic, and so does any ( inside
         # it: a << there is a shift.
         case $stk in
@@ -1329,8 +1320,14 @@ check_words() {
       afar shell_input
       return 0 ;;
   esac
-  # PowerShell prints a string that stands alone.
-  case $lang$#$pipe in ps1) case $1 in '$'*) ;; *) echoed=$1 ;; esac ;; esac
+  # PowerShell prints a string that stands alone, or with only method calls after it ('...'.Trim()).
+  if [ "$lang$pipe" = ps ]; then
+    t=$1
+    [ $# -eq 1 ] || t=${t%.*}
+    case $1 in '$'*) t= ;; esac
+    for tw; do case $tw in "$1" | '$('*) ;; *) t= ;; esac; done
+    [ -z "$t" ] || echoed=$t
+  fi
   git_files "$w" "$@"
   case $w in echo | printf | write-output) t=$1; shift; echoed="$*"; [ -z "$psin" ] || psaid=$psaid$*$nl; set -- "$t" "$@" ;; esac
   case $w in find) gr= ;; man | which | where | whereis | for | case | select | in | read | write-host | get-command | gcm) gr=1 ;; esac
