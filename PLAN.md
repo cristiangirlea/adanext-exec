@@ -101,7 +101,8 @@ Newest first.
   for-each-repo`, `git difftool --extcmd`, `git grep -O` and `git filter-branch` run is checked. A push in a
   `trap` is refused whatever its destination, as it runs later. Refused though harmless: `pwsh -c
   "$(...)"` or `$list += 'git', $x` beside a push or a git command. Beyond the hook: a `source <(...)` of
-  anything but `echo` or `printf`, a subshell's own `trap ... EXIT`, and #104.
+  anything but `echo` or `printf`, a subshell's own `trap ... EXIT`, a program
+  that takes an option spelt like a comparison (`-is`) before the git it runs, and #104.
 - 2026-12-17: #96 (PR #101). `TestProxyAuditsEachConnection` waits for each audit record before its next
   step and keeps the tunnel open until the clock has moved: a refusal is recorded after the client
   is answered, and on Windows a short tunnel can measure zero. The proxy is unchanged.

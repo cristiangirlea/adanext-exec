@@ -1883,6 +1883,10 @@ for c in "git push origin ('main')" "git push origin @('main')" "git push origin
   "& (gcm gsudo) gh api -X DELETE repos/o/r/git/refs/heads/x" "& ('wsl') gh api -X DELETE repos/o/r/git/refs/heads/x" \
   "& (gcm gsudo) git ship" "& (Join-Path \$d 'nice.exe') git.exe ship" "& \$x gh api -X DELETE repos/o/r/git/refs/heads/x" \
   "pwsh -Command ('git push origin main')" "cmd /c ('git push origin main')" "bash -c ('git push origin main')" \
+  "'git push origin main' | Select-Object -First (\$n) | iex" "'git push origin main' | Tee-Object (\$f) | iex" \
+  "'git push --force origin x' | Out-String -Width (\$w) | bash" \
+  "'git push --force origin x'.Trim() | iex" "'git push origin main'.Trim().ToString() | iex" \
+  "'git push --force origin x'.Replace('a','b') | bash" "git.exe ('push') origin main" "git.exe('push') origin main" \
   "('git push origin main') | iex" "(('git push origin main') | iex) | Out-Null" "@('git push origin main') | iex" "('git push origin main') | bash" \
   "Start-Process pwsh -ArgumentList ('-c','git push origin main')" \
   ". (gcm git) push origin main" ". \$g push origin main" ". git push origin main" \
