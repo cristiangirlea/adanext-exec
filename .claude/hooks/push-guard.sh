@@ -33,7 +33,7 @@ mentions() {
 # lower WORD: sets lc to WORD in lower case; tr runs only when there is a capital.
 lower() {
   case $1 in
-    *[A-Z]*) lc=$(printf '%s' "$1" | tr 'A-Z' 'a-z') ;;
+    *[A-Z]*) lc=$(printf '%s' "$1" | tr 'A-Z' 'a-z') || refuse "the hook could not read the command: tr failed" ;;
     *) lc=$1 ;;
   esac
 }
@@ -581,6 +581,8 @@ words() {
 }
 word_end() {
   if [ -n "$wd$wq" ]; then
+    # PowerShell's @name puts a variable's words here.
+    case $wq$lang$wd in ps@[A-Za-z_]*) wd=\$$wd ;; esac
     case $wr in '') wl=$wl$wd$soh ;; *\>*) rl=$rl$wd$soh ;; esac
     wr=
   fi
@@ -784,11 +786,13 @@ check_cmd() {
         fi ;;
       d\() case $cur in *'$') cur=$cur$ch; sub_start d ;; *) cur=$cur$ch ;; esac ;;
       o\()
+        # What PowerShell's (...) and @(...) add to the command around them cannot be seen.
+        case $lang$cur in ps*'$') ;; ps*) cur="${cur%@} \$" ;; esac
         # A ( straight after another one, as in $(( or ((, opens arithmetic, and so does any ( inside
         # it: a << there is a shift.
         case $stk in
           a*) sub_start a ;;
-          *) if [ "$lastc" = '(' ] && [ -z "$cur" ]; then sub_start a; else cur=$cur$ch; sub_start o; fi ;;
+          *) if [ "$lastc" = '(' ] && case $cur in '' | ' $') ;; *) false ;; esac; then sub_start a; else cur=$cur$ch; sub_start o; fi ;;
         esac ;;
       o\)) check_part "$cur"; case $stk in [oda]*) sub_end ;; *) cur= pipe= aop= pd=$dir ld=$dir ;; esac ;; # or a case pattern's
       o\#)
@@ -918,6 +922,8 @@ brace() {
       # A group the hook does not read ({a,"b c"}) hides what it adds. Its commas may end words.
       commas=1
       case $cur in *[!\ \	]*) cur=$cur\$ ;; esac ;;
+    # PowerShell gives a program the text of a {...} among its arguments.
+    *ps) case $cur in *[!\ \	]*) cur="$cur \$" ;; esac ;;
   esac
   check_part "$cur"
   cur=
@@ -1246,7 +1252,21 @@ check_words() {
       pdir=
       return ;;
     cd | chdir | set-location | sl) shift; change_dir "$@"; return ;;
-    source | .) stdin_file "${2-}" && { shift 2; shell_input "$*"; return 0; } ;;
+    source | .)
+      stdin_file "${2-}" && { shift 2; shell_input "$*"; return 0; }
+      # source <(echo ...): the file is no word.
+      [ $# -gt 1 ] || { shell_input; return 0; } ;;
+    trap)
+      if [ "$lang" = sh ]; then
+        shift
+        [ "${1-}" != -- ] || shift
+        # It runs later, perhaps in another directory: read it here, and where nothing is known.
+        nest as_lang sh "${1-}"
+        tdir=$dir dir=
+        nest as_lang sh "${1-}"
+        dir=$tdir
+        return 0
+      fi ;;
     ssh)
       # ssh [options] host [options] [command]: without a command, a shell there reads the input.
       hn=0
@@ -1366,6 +1386,7 @@ input_names() {
 check_git() {
   while [ $# -gt 0 ]; do
     case $1 in
+      --exec-path=*) refuse "git --exec-path names the programs that git runs" ;;
       --config-env | --config-env=*) refuse "git --config-env takes configuration from a variable the hook cannot read" ;;
       -C | -c | --git-dir | --work-tree | --namespace | --attr-source)
         [ $# -ge 2 ] || return 0
@@ -1391,14 +1412,29 @@ check_git() {
     checkout | switch | symbolic-ref) check_move "$sub" "$@" ;;
     branch) check_track "$sub" "$@"; check_move "$sub" "$@" ;;
     fetch | pull | worktree) check_track "$sub" "$@" ;;
-    rebase | bisect | submodule) check_runs "$sub" "$@" ;;
+    rebase | bisect | submodule | difftool | grep) check_runs "$sub" "$@" ;;
+    send-pack | http-push) refuse "git $sub pushes what the hook does not read: use git push" ;;
+    # Some gits lack these, and there an alias may have the name.
+    filter-branch) check_alias "$sub" "$@"; check_runs "$sub" "$@" ;;
+    subtree)
+      check_alias "$sub" "$@"
+      for t; do case $t in push) refuse "git subtree push: the hook does not read where it goes" ;; esac; done ;;
+    for-each-repo)
+      check_alias "$sub" "$@"
+      while [ $# -gt 0 ]; do
+        case $1 in --config) shift; [ $# -gt 0 ] && shift ;; '' | -*) shift ;; *) break ;; esac
+      done
+      # It runs in repositories that a setting names.
+      fdir=$dir dir=
+      check_git "$@"
+      dir=$fdir ;;
     # Built-in commands: git never lets an alias replace one. Those that some gits lack (gui,
     # send-email, refs) or let an alias replace (whatchanged) are not here.
     add | am | annotate | apply | archive | blame | bundle | cat-file | check-attr | \
       check-ignore | check-mailmap | check-ref-format | checkout-index | cherry | cherry-pick | clean | \
       clone | column | commit | commit-graph | commit-tree | count-objects | credential | describe | \
-      diff | diff-files | diff-index | diff-tree | difftool | fast-export | fast-import | fetch-pack | \
-      fmt-merge-msg | for-each-ref | format-patch | fsck | gc | grep | \
+      diff | diff-files | diff-index | diff-tree | fast-export | fast-import | fetch-pack | \
+      fmt-merge-msg | for-each-ref | format-patch | fsck | gc | \
       hash-object | help | index-pack | init | interpret-trailers | log | ls-files | ls-remote | \
       ls-tree | mailinfo | mailsplit | maintenance | merge | merge-base | merge-file | merge-index | merge-tree | \
       mergetool | mktree | multi-pack-index | mv | name-rev | notes | pack-objects | pack-refs | patch-id | prune | \
@@ -1527,14 +1563,22 @@ moved_main() {
     '?') refuse "the command changes the branch before $1 in a way the hook cannot follow: name the branch" ;;
   esac
 }
-# check_runs SUB ARGS: what git rebase --exec, git bisect run and git submodule foreach run.
+# check_runs SUB ARGS: what git rebase --exec, git bisect run, git submodule foreach, git difftool
+# --extcmd, git grep --open-files-in-pager and git filter-branch's filters run.
 check_runs() {
   rs=$1
   shift
   while [ $# -gt 0 ]; do
     case $rs$1 in
       rebase-x | rebase--ex*[!=]) case $1 in *=*) nest as_lang sh "${1#*=}" ;; *) nest as_lang sh "${2-}" ;; esac ;;
-      rebase-x?*) nest as_lang sh "${1#-x}" ;;
+      rebase-x?* | difftool-x?*) nest as_lang sh "${1#-x}" ;;
+      difftool-x | difftool--e*[!=] | filter-branch--*-filter)
+        case $1 in *=*) nest as_lang sh "${1#*=}" ;; *) nest as_lang sh "${2-}" ;; esac
+        [ $# -gt 1 ] && case $1 in *=*) ;; *) shift ;; esac ;;
+      grep-e | grep-f) [ $# -gt 1 ] && shift ;; # a pattern, or a file of them
+      grep-[!-]*O?* | grep-O?*) nest as_lang sh "${1#*O}" ;;
+      grep--op*=*) nest as_lang sh "${1#*=}" ;;
+      difftool-- | grep--) return 0 ;;
       bisectrun) shift; nest as_lang sh "$*"; return 0 ;;
       submoduleforeach)
         shift
@@ -1661,6 +1705,8 @@ check_refspec() {
   r=$1
   case $r in
     +*) refuse "a force push ($r)" ;;
+    # It would reach the hook's own git as an option.
+    -*) refuse "git push takes a refspec that is an option ($r)" ;;
     *'*'*) refuse "a wildcard refspec ($r) can reach main or tags" ;;
   esac
   lower "$r"
@@ -2033,17 +2079,20 @@ main() {
   cwd=$jcwd
   case $cmd$cwd in
     *\\*)
-      rest=$(printf '%s' "$cmd" | sed -e 's/\\\\//g' -e 's/\\u0026//g' -e 's/\\u0027//g' -e 's/\\u003[cCeE]//g')
+      rest=$(printf '%s' "$cmd" | sed -e 's/\\\\//g' -e 's/\\u0026//g' -e 's/\\u0027//g' -e 's/\\u003[cCeE]//g') ||
+        refuse "the hook could not read the command: sed failed"
       case $rest in *\\[ubf]*) refuse "the command holds an escape the hook cannot read faithfully" ;; esac
       case $lang$rest in sh*\\r*) refuse "the command holds a carriage return, which Bash keeps in a word" ;; esac
-      rest=$(printf '%s' "$cwd" | sed -e 's/\\\\//g' -e 's|\\["/]||g')
+      rest=$(printf '%s' "$cwd" | sed -e 's/\\\\//g' -e 's|\\["/]||g') ||
+        refuse "the hook could not read the command: sed failed"
       case $rest in *\\*) refuse "the cwd holds an escape the hook cannot read faithfully" ;; esac
       ;;
   esac
   case $cwd$cmd in
     *\\*)
       # Both through one sed; the x keeps a trailing empty line.
-      out=$(printf '%s\n%s\n' "$cwd" "$cmd" | unescape; printf x)
+      out=$(printf '%s\n%s\n' "$cwd" "$cmd" | unescape && printf x) ||
+        refuse "the hook could not read the command: sed failed"
       out=${out%x}
       out=${out%"$nl"}
       dir=${out%%"$nl"*} cmd=${out#*"$nl"} ;;
