@@ -1323,7 +1323,8 @@ check_words() {
   # PowerShell prints a string that stands alone, or with only method calls after it ('...'.Trim()).
   if [ "$lang$pipe" = ps ]; then
     t=$1
-    [ $# -eq 1 ] || t=${t%.*}
+    # A cmdlet's name (Split-Path ($f)) holds no blank.
+    [ $# -eq 1 ] || case $t in *[\ \	]*.*) t=${t%.*} ;; *) t= ;; esac
     case $1 in '$'*) t= ;; esac
     for tw; do case $tw in "$1" | '$('*) ;; *) t= ;; esac; done
     [ -z "$t" ] || echoed=$t

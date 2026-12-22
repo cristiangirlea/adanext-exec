@@ -1885,6 +1885,8 @@ for c in "git push origin ('main')" "git push origin @('main')" "git push origin
   "pwsh -Command ('git push origin main')" "cmd /c ('git push origin main')" "bash -c ('git push origin main')" \
   "'git push origin main' | Select-Object -First (\$n) | iex" "'git push origin main' | Tee-Object (\$f) | iex" \
   "'git push --force origin x' | Out-String -Width (\$w) | bash" \
+  "'git push origin main' | Tee-Object (Split-Path (\$f)) | iex" "'git tag v1.0'.Trim() | iex" \
+  "'git push --force origin x' | Select-Object -First (Get-Count (\$n)) | bash" \
   "'git push --force origin x'.Trim() | iex" "'git push origin main'.Trim().ToString() | iex" \
   "'git push --force origin x'.Replace('a','b') | bash" "git.exe ('push') origin main" "git.exe('push') origin main" \
   "git -C a.b('push') origin main" "git --git-dir=x.git('push') origin main" "git -C v1.0('push') --force origin x" \
