@@ -1871,14 +1871,20 @@ PATH="$tmp/notr:$opath"
 refused 'Git push origin main'
 PATH=$opath
 
-# PowerShell passes on what a group, an array, a block or a splatted variable holds, which the hook
-# does not see.
+# PowerShell passes on what a group, an array or a splatted variable holds, which the hook does not
+# see. ({...} reaches a program as -encodedCommand and base64, which git refuses.)
 for c in "git push origin ('main')" "git push origin @('main')" "git push origin ('ma'+'in')" \
   "git push origin ('HEAD:main')" "git push origin HEAD:('main')" "git push ('--force') origin x" \
   "git push origin (('main'))" "git ('push') origin main" "& ('git') push origin main" \
-  "git push origin {main}" "git push origin HEAD^{commit}:main" "git push origin (git branch --show-current)" \
+  "git push origin (git branch --show-current)" \
   "Start-Process git -ArgumentList ('push','origin','main')" "Start-Process git -ArgumentList @('push','origin','main')" \
   "\$a='origin','main'; git push @a" "\$a='push','origin','main'; git @a" "(git push origin main) | Out-Null" \
+  "\$1='origin','main'; git push @1" \
+  "& (gcm gsudo) gh api -X DELETE repos/o/r/git/refs/heads/x" "& ('wsl') gh api -X DELETE repos/o/r/git/refs/heads/x" \
+  "& (gcm gsudo) git ship" "& (Join-Path \$d 'nice.exe') git.exe ship" "& \$x gh api -X DELETE repos/o/r/git/refs/heads/x" \
+  "pwsh -Command ('git push origin main')" "cmd /c ('git push origin main')" "bash -c ('git push origin main')" \
+  "Start-Process pwsh -ArgumentList ('-c','git push origin main')" \
+  ". (gcm git) push origin main" ". \$g push origin main" ". git push origin main" \
   "if (\$true) { git push origin main }"; do
   run 2 "$c" "$onfeat" PowerShell
 done
@@ -1889,6 +1895,11 @@ for c in "git commit -m ('a' + 'b')" "gh pr create --title (Get-Content t -Raw) 
   "foreach (\$f in (git ls-files)) { git log -1 -- \$f }" "git ls-files | ForEach-Object { git log -1 -- \$_ }" \
   "git stash drop stash@{0}" "git show HEAD@{1}" "git log '@{u}..'" "git push origin '@'" \
   "[IO.File]::WriteAllText('p', 'push'); git push origin my-branch" "\$h = @{a=1}; git push origin my-branch" \
+  "(Get-Content x) -replace 'push','pull'; git status" "(Get-Content CHANGELOG.md) -match 'release'" \
+  "if ((git branch --show-current) -eq 'release') { exit 1 }" "if (\$a -and (\$b -cne 'push')) { git status }" \
+  "switch (\$t) { 'git' { 'a' } 'gh' { 'b' } }" "function git { 'x' }" "git show 'HEAD^{commit}'" \
+  ". .\\\\setup.ps1; git push origin my-branch" "pwsh -Command (Get-Content x.ps1 -Raw)" \
+  "pwsh -c \\\"Write-Host \$(Get-Date)\\\"; git push origin my-branch" \
   "try { git fetch } catch { exit 1 }; git push -u origin my-branch"; do
   run 0 "$c" "$onfeat" PowerShell
 done
@@ -1917,12 +1928,29 @@ refused "git grep -O'git push origin main' x"
 refused "git grep -nO'git push origin main' x"
 refused "git grep --open-files-in-pager='git push origin main' x"
 refused "git filter-branch --tree-filter 'git push origin main' HEAD"
+refused "git filter-branch --setup 'git push origin main' HEAD"
+refused "git difftool -yx 'git push origin main' HEAD~1"
+refused "git difftool -yx'git push origin main' HEAD~1"
+refused "git difftool --extcmd='git push origin main #='"
+refused "git rebase --exec='git push origin main #=' x"
+refused "git grep -ne -- -O'git push origin main' x"
+refused 'git for-each-repo --conf x.repos push origin main'
+refused 'git for-each-repo --config=x.repos ship'
+refused 'source <(echo git push origin main) x'
+refused 'source <(echo git push origin main;)'
+refused 'source <(echo git push origin main; echo x)'
+refused 'bash <(echo git push origin main) x'
+refused "trap 'git checkout main' DEBUG; git push origin HEAD"
 for c in subtree filter-branch for-each-repo; do refused "git -c alias.$c='push origin main' $c"; done
 allowed 'git subtree split --prefix=p'
 allowed 'git subtree add --prefix=push https://example.invalid/r.git x'
 allowed 'git for-each-repo --config=maintenance.repo maintenance run'
 allowed "trap 'rm -rf \\\"\$tmp\\\"' EXIT; git push origin my-branch"
 allowed "trap - EXIT; git status"
+allowed "trap 'git checkout -' EXIT; git push"
+allowed "trap 'git config --unset x.y' EXIT INT; git push origin my-branch"
+allowed "git grep -e'TO DO: git push origin main'"
+allowed 'source <(echo x=1) y; git push origin my-branch'
 allowed "trap '' INT; git status"
 allowed 'trap -p; git status'
 allowed 'source <(gh completion -s bash)'
