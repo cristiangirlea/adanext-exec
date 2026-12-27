@@ -5,6 +5,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- cli: read-only audit scan counts recurring inline Python shapes and reports only fingerprints and counts, without executing the commands (#107)
+
 ## [0.1.0] - 2026-11-26
 
 ### Changed
