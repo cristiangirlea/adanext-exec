@@ -86,14 +86,21 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
     bounded, which `run --shape` passes through neither shaped again nor cut; the hook carries
     `--shape`; a measurement on real outputs. Done: PR #74, 2026-11-11.
 
-- [ ] **M9 follow-up: offline audit shape scan** (#107). Read-only, bounded local counts of
+- [x] **M9 follow-up: offline audit shape scan** (#107). Read-only, bounded local counts of
   repeated normalized inline Python shapes; no raw script or audit output, execution or network.
-  Part of #2; the kept-script recommendation and owner-authorized real-log measurement remain open.
+  Part of #2; the kept-script recommendation and owner-authorized real-log measurement remain open. Done:
+  PR #108, 2026-12-27.
 
 ## Decisions log
 
 Newest first.
 
+- 2026-12-27: #107 (PR #108). "scan" defaults to the existing local audit directory and a 30-day
+  window. It reports only repeated lexical inline Python fingerprints and counts, with normalized
+  quoted strings and decimal integers, platform path checks and bounded snapshots. It does not
+  execute audit commands, print raw records or promise a sandbox against hostile same-user changes.
+  Kept-script hints and real-log measurement in #2 remain separate; this slice uses synthetic audit
+  fixtures only.
 - 2026-12-22: #103 (PR #105). `git --exec-path=<dir>` and a refspec that starts with `-` are refused, as the
   hook's own `git rev-parse` could be made to start a program from that folder. A `sed` or `tr` that
   fails refuses the command instead of emptying it. In PowerShell a `(...)`, `@(...)` or `@name`
