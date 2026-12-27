@@ -48,6 +48,7 @@ const usage = `usage:
   adanext-exec run [flags] --shell <name> -- <script>
   adanext-exec run [flags] --shell <name> --script-b64 <script as URL-safe base64>
   adanext-exec original <handle> [--range a-b] --originals DIR
+  adanext-exec scan [--since Nd] [--audit-dir DIR]
   adanext-exec check --json [--policy FILE | --profile NAME] < request.json
   adanext-exec serve [--slots N] [--socket PATH]
   adanext-exec hook claude-code [--policy FILE | --profile NAME] < PreToolUse.json
@@ -86,6 +87,12 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 			return ExitCannotRun
 		}
 		return original(args[1:], stdout, stderr)
+	case "scan":
+		if isElevated() {
+			fmt.Fprintln(stderr, "adanext-exec: "+errElevated)
+			return ExitCannotRun
+		}
+		return scan(ctx, args[1:], stdout, stderr)
 	case "egress":
 		if isElevated() {
 			fmt.Fprintln(stderr, "adanext-exec: "+errElevated)

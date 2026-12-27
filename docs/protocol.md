@@ -123,6 +123,44 @@ link is followed out of it. It refuses to run elevated, as `run` does.
 | 126 | Nothing to read: no such original, not a regular file, or a directory that is not a plain one; or the binary runs elevated. |
 | 120 | Writing the bytes failed. |
 
+## `adanext-exec scan`
+
+```text
+adanext-exec scan [--since Nd] [--audit-dir DIR]
+```
+
+The local, read-only scan counts repeated inline Python shapes. It defaults to
+`broker.DefaultAuditDir()` and the last 30 days. Give a positive whole number
+of days such as `7d`. Invalid arguments return 121. The cutoff is inclusive
+and uses each record's strict RFC 3339 start time in UTC (`Z` or `+00:00`),
+including fractional seconds.
+
+Only regular `YYYY-MM-DD.jsonl` files directly in the directory are read.
+The local directory is pinned before scanning, and directory link components
+are refused (the fixed macOS system `/var`, `/tmp`, and `/etc` aliases map to
+`/private`). UNC/device namespaces and ambiguous paths are refused before
+lookup. Windows also refuses remote mapped drives and reparse points. This
+is not a sandbox against hostile same-user filesystem changes or network
+mounts represented as ordinary local paths. The scan skips links, malformed
+rows, rows over 1 MiB and outcomes other than `exited`. It caps the directory
+at 10,000 entries, file snapshots at 256 MiB total, and processing at 200,000
+rows and 100,000 distinct shapes. Exceeding a cap or a truncated snapshot
+returns a sanitized error instead of partial counts. It recognizes `python`,
+`python3` and `py` (including paths and an optional `.exe`) with `-c` followed by the body, or a single Bash or sh
+invocation with a simple heredoc and an optional stdin dash. The delimiter
+may be bare, single-quoted or double-quoted. Ambiguous forms may be skipped.
+
+Both carriers share a token representation. Spaces between tokens are
+normalized, quoted strings and decimal integers have distinct placeholders,
+and identifiers, punctuation and line structure remain significant. This
+is a limited lexical comparison. The scan never evaluates commands, changes
+the audit, sends data or suggests rewrites.
+
+Standard output is one JSON array. Each entry has only `shape` (the lowercase
+hex SHA-256 of the normalized body) and `count` (at least two). Entries sort
+by decreasing count, then increasing fingerprint. A missing or empty directory
+or no repeats gives `[]`. Diagnostics omit paths and record contents.
+
 ## `adanext-exec check --json`
 
 ```
