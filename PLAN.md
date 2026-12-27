@@ -86,6 +86,10 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
     bounded, which `run --shape` passes through neither shaped again nor cut; the hook carries
     `--shape`; a measurement on real outputs. Done: PR #74, 2026-11-11.
 
+- [ ] **M9 follow-up: offline audit shape scan** (#107). Read-only, bounded local counts of
+  repeated normalized inline Python shapes; no raw script or audit output, execution or network.
+  Part of #2; the kept-script recommendation and owner-authorized real-log measurement remain open.
+
 ## Decisions log
 
 Newest first.
