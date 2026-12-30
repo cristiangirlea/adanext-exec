@@ -30,10 +30,14 @@ mentions() {
   esac
   return 1
 }
-# lower WORD: sets lc to WORD in lower case; tr runs only when there is a capital.
+# lower WORD: sets lc to WORD in lower case; tr runs only when there is a capital. A tool that
+# fails is named in the reason with its status, here and below: its own words would add a line.
 lower() {
   case $1 in
-    *[A-Z]*) lc=$(printf '%s' "$1" | tr 'A-Z' 'a-z') || refuse "the hook could not read the command: tr failed" ;;
+    *[A-Z]*)
+      lc=$(printf '%s' "$1" 2>/dev/null | tr 'A-Z' 'a-z' 2>/dev/null) ||
+        refuse "the hook could not read the command: tr failed with status $?"
+      ;;
     *) lc=$1 ;;
   esac
 }
@@ -614,10 +618,11 @@ cfg_get() {
 # check_env TEXT: refuses a GIT_ or home variable that env_awk finds in TEXT.
 check_env() {
   ev=$(printf '%s' "$1" 2>/dev/null | awk "$env_awk" 2>/dev/null)
-  case $? in
+  es=$?
+  case $es in
     0) ;;
     3) refuse "$ev" ;;
-    *) refuse "the hook could not check the command for git and home variables" ;;
+    *) refuse "the hook could not check the command for git and home variables: awk failed with status $es" ;;
   esac
 }
 # nest FUNC ARGS: runs a check in a subshell, as the checks share their variables. A refusal
@@ -2144,20 +2149,21 @@ main() {
   cwd=$jcwd
   case $cmd$cwd in
     *\\*)
-      rest=$(printf '%s' "$cmd" | sed -e 's/\\\\//g' -e 's/\\u0026//g' -e 's/\\u0027//g' -e 's/\\u003[cCeE]//g') ||
-        refuse "the hook could not read the command: sed failed"
+      rest=$(printf '%s' "$cmd" 2>/dev/null |
+        sed -e 's/\\\\//g' -e 's/\\u0026//g' -e 's/\\u0027//g' -e 's/\\u003[cCeE]//g' 2>/dev/null) ||
+        refuse "the hook could not read the command: sed failed with status $?"
       case $rest in *\\[ubf]*) refuse "the command holds an escape the hook cannot read faithfully" ;; esac
       case $lang$rest in sh*\\r*) refuse "the command holds a carriage return, which Bash keeps in a word" ;; esac
-      rest=$(printf '%s' "$cwd" | sed -e 's/\\\\//g' -e 's|\\["/]||g') ||
-        refuse "the hook could not read the command: sed failed"
+      rest=$(printf '%s' "$cwd" 2>/dev/null | sed -e 's/\\\\//g' -e 's|\\["/]||g' 2>/dev/null) ||
+        refuse "the hook could not read the command: sed failed with status $?"
       case $rest in *\\*) refuse "the cwd holds an escape the hook cannot read faithfully" ;; esac
       ;;
   esac
   case $cwd$cmd in
     *\\*)
       # Both through one sed; the x keeps a trailing empty line.
-      out=$(printf '%s\n%s\n' "$cwd" "$cmd" | unescape && printf x) ||
-        refuse "the hook could not read the command: sed failed"
+      out=$(printf '%s\n%s\n' "$cwd" "$cmd" 2>/dev/null | unescape 2>/dev/null && printf x) ||
+        refuse "the hook could not read the command: sed failed with status $?"
       out=${out%x}
       out=${out%"$nl"}
       dir=${out%%"$nl"*} cmd=${out#*"$nl"} ;;
