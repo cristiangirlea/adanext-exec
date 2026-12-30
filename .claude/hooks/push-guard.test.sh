@@ -1086,7 +1086,8 @@ refused "cat > n.md <<'EOF'\\n${long}EOF\\ng\${x}it pu\${x}sh origin main"
 allowed "cat > n.md <<'EOF'\\n${long}EOF\\npwsh -Command ls"
 # The check fails closed when awk cannot run.
 (PATH="$tmp/noawk:$PATH"; export PATH; run 2 'git status') || exit 1
-grep -q 'could not check' "$tmp/err" || fail "a failing awk is not reported: $(cat "$tmp/err")"
+grep -q 'could not check.*awk failed with status 1\.' "$tmp/err" ||
+  fail "a failing awk is not reported: $(cat "$tmp/err")"
 # The reason stays one line when awk exits before reading it all: the text overfills the pipe, and a
 # write to a closed pipe is an error, not a signal, as under some CI runners.
 long=$(awk 'BEGIN { for (i = 0; i < 7000; i++) printf "aaaaaaaaaa" }')
@@ -1100,7 +1101,8 @@ n=$((n + 1))
 printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"git status"}}' "$onfeat" |
   PATH=$tmp/nopath "$shell" "$hook" 2>"$tmp/err"
 expect 2 $? 'git status, without awk'
-grep -q 'could not check' "$tmp/err" || fail "a missing awk is not reported: $(cat "$tmp/err")"
+grep -q 'could not check.*awk failed with status 127\.' "$tmp/err" ||
+  fail "a missing awk is not reported: $(cat "$tmp/err")"
 refused 'export GI${x}T_DIR=/tmp/x; git push origin my-branch'
 refused 'export GI${x:-}T_DIR=/tmp/x; git push origin my-branch'
 refused 'export GI${x//a/b}T_DIR=/tmp/x; git push origin my-branch'
@@ -1884,6 +1886,38 @@ refused 'echo \"a\"; git push origin main'
 PATH="$tmp/notr:$opath"
 refused 'Git push origin main'
 PATH=$opath
+# Their reasons stay one line as well when the text overfills the pipe, as with awk above; tr reads
+# one word, so that takes a long word. sedcwd, sedall: a sed that fails only on the cwd, or only
+# on the reading of both, and says so. Each runs in a subshell, so it is counted after it.
+long=$(awk 'BEGIN { for (i = 0; i < 7000; i++) printf "aaaaaaaaaa" }')
+realsed=$(command -v sed) && mkdir "$tmp/sedcwd" "$tmp/sedall" || fail "setting up sedcwd and sedall failed"
+for r in "sedcwd '[\"/]'" "sedall '[bf]'"; do
+  printf '#!/bin/sh\ncase "$*" in *%s*) echo "sed: stopped" >&2; exit 1 ;; esac\nexec %s "$@"\n' \
+    "${r#* }" "$realsed" > "$tmp/${r%% *}/sed" && chmod +x "$tmp/${r%% *}/sed" ||
+    fail "setting up ${r%% *} failed"
+done
+(PATH="$tmp/nosed:$PATH"; export PATH; trap '' PIPE; run 2 "echo \\\"a\\\"; git status # $long") || exit 1
+grep -q 'sed failed with status 1\.' "$tmp/err" || fail "a failing sed is not reported: $(cat "$tmp/err")"
+(PATH="$tmp/sedcwd:$PATH"; export PATH; trap '' PIPE; run 2 'echo \"a\"; git status' "/x/$long") || exit 1
+grep -q 'sed failed with status 1\.' "$tmp/err" || fail "a sed failing on the cwd is not reported: $(cat "$tmp/err")"
+(PATH="$tmp/sedall:$PATH"; export PATH; trap '' PIPE; run 2 "echo \\\"a\\\"; git status # $long") || exit 1
+grep -q 'sed failed with status 1\.' "$tmp/err" || fail "a sed failing last is not reported: $(cat "$tmp/err")"
+(PATH="$tmp/notr:$PATH"; export PATH; trap '' PIPE; run 2 "git status; G$long x") || exit 1
+grep -q 'tr failed with status 1\.' "$tmp/err" || fail "a failing tr is not reported: $(cat "$tmp/err")"
+n=$((n + 4))
+# And when there is no sed and no tr at all. awkonly: date and awk, nothing else.
+mkdir "$tmp/awkonly" && cp "$tmp/nopath/date" "$tmp/awkonly/date" &&
+  printf '#!%s\nexec %s "$@"\n' "$shell" "$(command -v awk)" > "$tmp/awkonly/awk" &&
+  chmod +x "$tmp/awkonly/awk" || fail "setting up awkonly failed"
+for r in sed tr; do
+  c='Git status'
+  [ "$r" = sed ] && c='echo \"a\"; git status'
+  n=$((n + 1))
+  printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s"}}' "$onfeat" "$c" |
+    PATH=$tmp/awkonly "$shell" "$hook" 2>"$tmp/err"
+  expect 2 $? "$c, without $r"
+  grep -q "$r failed with status 127\\." "$tmp/err" || fail "$c: a missing $r is not reported: $(cat "$tmp/err")"
+done
 
 # PowerShell passes on what a group, an array or a splatted variable holds, which the hook does not
 # see. ({...} reaches a program as -encodedCommand and base64, which git refuses.)

@@ -95,6 +95,10 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2026-12-30: #111 (PR #112). Where the push guard reads a command through `tr`, `sed` or `awk`, it
+  drops what the tool and `printf` write to the error output, and the reason names the tool and
+  its exit status instead. A tool that was missing, or that failed on a long text while SIGPIPE was
+  ignored, added a line of its own beside the reason. What is refused stays the same.
 - 2026-12-27: #107 (PR #108). "scan" defaults to the existing local audit directory and a 30-day
   window. It reports only repeated lexical inline Python fingerprints and counts, with normalized
   quoted strings and decimal integers, platform path checks and bounded snapshots. It does not
