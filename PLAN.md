@@ -95,6 +95,28 @@ whole; each milestone below is one or more issues, each a branch and a pull requ
 
 Newest first.
 
+- 2027-01-01: PR #113, without an issue, since it closes a way past the push guard. The guard's
+  10-second clock is only looked at between steps, and one step could take longer than the 20
+  seconds the hook has: a shell cuts a piece off a text by trying every length (13 seconds for one
+  word of 70,000 letters), and an awk over thousands of unclosed substitutions does not end in time.
+  Three changes. The check now runs beside a second clock that stops it after 12 seconds, whatever
+  it is doing, and its reason comes through a pipe, so that nothing it had started keeps the hook
+  from ending. The reading of the JSON is part of the check, but for an input of up to 2,000 bytes,
+  which takes no time worth a clock. A reason is one line for that, also when it quotes a newline,
+  and git, gh and a trace of the hook itself cannot write to that pipe (`GIT_TRACE=3` or bash's
+  `SHELLOPTS` would). A check that ends without a verdict, in a way of its own or by a signal, or
+  whose clock fails, is refused, whatever the command: before, one that named no guarded word went
+  through, and `git send-pack` is none. The guard no longer reads an input of more than 20,000 bytes
+  (the whole JSON it is given), nor an alias that long with its arguments. And a text that is not
+  read, for its length or the time, is refused whenever the guard would have read it: when its input
+  holds one of the words without which nothing guarded can run (git, gh, push, tag, release, merge,
+  PowerShell, a `\u` escape, a line continuation) or `api`, in pieces too. Before, that answer
+  looked for fewer spellings than the full reading does, and a long command that spelt `git` and
+  `push` across line continuations was let through. Accepted false refusals: a command over the
+  limit, or one the time ran out on, that holds such a word anywhere in its input and does nothing
+  guarded (its text goes into a file first), and an input cut off in the reading, which is refused
+  whatever it holds. Not bounded: the reading of one line of many megabytes (6.5 seconds for 1.4
+  MB); `"onFailure": "block"` in settings.json refuses a call whose hook runs out of time.
 - 2026-12-30: #111 (PR #112). Where the push guard reads a command through `tr`, `sed` or `awk`, it
   drops what the tool and `printf` write to the error output, and the reason names the tool and
   its exit status instead. A tool that was missing, or that failed on a long text while SIGPIPE was
