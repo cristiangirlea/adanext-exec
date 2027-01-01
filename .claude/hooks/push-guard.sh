@@ -9,18 +9,37 @@
 # other process starts. Past that: sed for JSON escapes, tr for capitals, an awk for git and home
 # variables in the command and in each ! alias, git to resolve a push or an alias, gh to list its
 # aliases, and a subshell for the hook's body and for each text it checks as commands.
+
+# bash takes options from SHELLOPTS in the environment. A trace could write into the verdict, and -e
+# would end the hook at a status that it looks at.
+{ set +euvx; } 2>/dev/null
 LC_ALL=C
 export LC_ALL
 set -f
 nl='
 '
 
-# One line: a pretty-printed input's newlines are only between JSON tokens.
-input=
-while IFS= read -r line || [ -n "$line" ]; do input="$input $line"; done
+# max: the length of the input the hook reads, in bytes as it holds it, each line with a space
+# before it. A shell cuts a piece off a text by trying every length, so one step's time grows with
+# the square of the text's length: a longer text gets too_long's answer unread. quick: the length up
+# to which reading the JSON takes no time worth a clock.
+max=20000 quick=2000
+# One line: a pretty-printed input's newlines are only between JSON tokens. Joining lines takes long
+# as well, so it ends past max: cut, and nothing is known of the rest.
+input= cut=
+while IFS= read -r line || [ -n "$line" ]; do
+  [ "${#input}" -le "$max" ] || { cut=1; break; }
+  input="$input $line"
+done
 
+# refuse REASON: in one line, whatever REASON quotes. 3 is the hook's error output, and for the
+# check at the bottom the pipe that leads there.
+exec 3>&2
 refuse() {
-  printf 'push-guard: %s. This is the owner'"'"'s step: hand over the command.\n' "$1" >&2
+  IFS=$nl
+  set -- $1
+  IFS=' '
+  printf 'push-guard: %s. This is the owner'"'"'s step: hand over the command.\n' "$*" >&3
   exit 2
 }
 # mentions TEXT: TEXT names a push, a tag, a release, a merge or the API.
@@ -380,22 +399,35 @@ prog() {
 }
 
 # in_time: between steps, ends the check once it has run for 10 seconds: settings.json gives the hook 20, and one
-# that is stopped there refuses nothing. A text with no word of what it guards goes through.
+# that is stopped there refuses nothing.
 in_time() {
   case ${BASH_VERSION:+${SECONDS-}} in
-    '') now=$(date +%s) t0=${t0:-$now} ;;
+    '') now=$(date +%s 2>/dev/null) t0=${t0:-$now} ;;
     *) now=$SECONDS t0=0 ;;
   esac
   [ "$((now - t0))" -lt 10 ] || too_long
 }
+# too_long: the answer for a text that is not read to the end, for its length or the time: refused.
+# The full reading follows spellings that nothing shorter does, so nothing narrower is safe. The
+# one way through is that of the common path at the bottom, taken on the whole input, as the
+# command may not be known yet: no word of triggers or of mentions in it, and it was not cut.
 too_long() {
-  unquote "$input"
-  { mentions "$input$joined" || in_pieces "$input$nl$joined"; } && input=git
-  case $input$joined in
-    *[Gg][Ii][Tt]* | *[Gg][Hh][\ .\	]*)
-      refuse "the command takes too long to check: write its text to a file first, and run git or gh on its own" ;;
+  if [ -z "$cut" ] && ! triggers "$input"; then
+    unquote "$input"
+    triggers "$joined" || mentions "$joined" || in_pieces "$joined$nl$input" || exit 0
+  fi
+  out_of_time
+}
+out_of_time() {
+  refuse "the command takes too long to check: write its text to a file first, and run git or gh on its own"
+}
+# triggers TEXT: nothing guarded can run without one of these words.
+triggers() {
+  case $1 in
+    *[Gg][Ii][Tt]* | *[Gg][Hh]* | *[Pp][Uu][Ss][Hh]* | *[Tt][Aa][Gg]* | *[Rr][Ee][Ll][Ee][Aa][Ss][Ee]* | \
+      *[Mm][Ee][Rr][Gg][Ee]* | *[Pp][Ww][Ss][Hh]* | *[Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]* | *\\u* | *'\\\n'*) ;;
+    *) return 1 ;;
   esac
-  exit 0
 }
 # in_pieces TEXT: an expansion, an escape or a sequence can stand inside git or gh in it.
 in_pieces() {
@@ -500,6 +532,14 @@ json_load() {
   case $t in '{'*) t=${t#\{} ;; *) return 1 ;; esac
   json_object json_top && [ -n "$jread" ]
 }
+# load: reads the input. The common path ends here: a command without a word of triggers.
+load() {
+  json_load || return 0
+  loaded=1
+  triggers "$jcmd" && return 0
+  unquote "$jcmd"
+  triggers "$joined" || in_pieces "$joined$nl$jcmd" || exit 0
+}
 # unescape: JSON escapes decoded, a line at a time. An escaped backslash is set aside first, so it
 # cannot start another escape. Newlines stay: check_cmd knows which ones a backslash (sh) or a
 # backtick (PowerShell) takes away. CRLF and a lone CR are newlines (PowerShell ends a line at a CR). A tab stays a tab: in quotes it is part of the word. Other control
@@ -520,13 +560,14 @@ use_lang() {
 }
 
 # first TEXT: sets fc to TEXT's first character. Taking the rest off the whole text costs its length
-# squared, so only the part before its first blank is used.
+# squared, so only the part before its first blank is used; and %% tries the longest piece first,
+# which is the rest, where % tries every shorter one before it (slow on one letter repeated).
 first() {
   case $1 in
     "$nl"*) fc=$nl ;;
     ' '*) fc=' ' ;;
     '	'*) fc='	' ;;
-    *) fl=${1%%[\ \	$nl]*} fc=${fl%"${fl#?}"} ;;
+    *) fl=${1%%[\ \	$nl]*} fc=${fl%%"${fl#?}"} ;;
   esac
 }
 # after TEXT PREFIX: sets rest to TEXT without PREFIX. bash tries every shorter prefix first, which for
@@ -596,11 +637,12 @@ word_end() {
 # git_in_dir ARGS: git in the directory the command runs in, with the command's own -C, -c and
 # --git-dir options. Fails with 128, as git does, when that directory is unknown. git may fetch an
 # object it lacks by running a program those options name (remote.<name>.uploadpack, an ext:: URL),
-# which would run it before the command is even allowed: no fetching, and no protocol.
+# which would run it before the command is even allowed: no fetching, and no protocol. And 3 is not
+# its to write to: GIT_TRACE=3 would send its trace there, with the lines its arguments hold.
 git_in_dir() {
   [ -n "$dir" ] || return 128
   IFS=$soh
-  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git -C "$dir" $gopts "$@" 2>/dev/null
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none git -C "$dir" $gopts "$@" 2>/dev/null 3>&2
   gs=$?
   IFS=' '
   return $gs
@@ -615,9 +657,10 @@ cfg_get() {
   esac
   refuse "cannot read git's configuration ($*)"
 }
-# check_env TEXT: refuses a GIT_ or home variable that env_awk finds in TEXT.
+# check_env TEXT: refuses a GIT_ or home variable that env_awk finds in TEXT. The awk can outlive a
+# check that the clock at the bottom stops, so nothing of it keeps the hook's error output open.
 check_env() {
-  ev=$(printf '%s' "$1" 2>/dev/null | awk "$env_awk" 2>/dev/null)
+  ev=$(exec 2>/dev/null; printf '%s' "$1" | awk "$env_awk")
   es=$?
   case $es in
     0) ;;
@@ -983,13 +1026,13 @@ heredoc_start() {
           hp=${hr%%[\"\\]*} hw=$hw$hp hr=${hr#"$hp"}
           case $hr in
             \\*)
-              hr=${hr#?} hc=${hr%"${hr#?}"} hr=${hr#?}
+              hr=${hr#?} hc=${hr%%"${hr#?}"} hr=${hr#?}
               case $hc in "$nl") ;; [\"\\\$\`]) hw=$hw$hc ;; *) hw=$hw\\$hc ;; esac ;;
             *) hr=${hr#\"}; break ;;
           esac
         done ;;
       \\*)
-        hr=${hr#?} hc=${hr%"${hr#?}"} hr=${hr#?}
+        hr=${hr#?} hc=${hr%%"${hr#?}"} hr=${hr#?}
         case $hc in "$nl") ;; *) hw=$hw$hc hq=q ;; esac ;;
       *) break ;;
     esac
@@ -1004,8 +1047,8 @@ heredoc_start() {
 heredoc_skip() {
   while [ -n "$hdq" ]; do
     he=${hdq%%"$nl"*} hdq=${hdq#*"$nl"}
-    hq=${he%"${he#?}"} he=${he#?}
-    hd=${he%"${he#?}"} he=${he#?}
+    hq=${he%%"${he#?}"} he=${he#?}
+    hd=${he%%"${he#?}"} he=${he#?}
     hbody=
     while [ -n "$cs" ]; do
       case $cs in *"$nl"*) hl=${cs%%"$nl"*} cs=${cs#*"$nl"} ;; *) hl=$cs cs= ;; esac
@@ -1676,6 +1719,9 @@ check_alias() {
     return 0
   fi
   shift
+  # An alias comes from elsewhere, and with its arguments can be longer than the input.
+  ae="$a $*"
+  [ "${#ae}" -le "$max" ] || too_long
   depth=$((depth + 1))
   [ "$depth" -le 5 ] || refuse "git aliases nest too deep to read"
   case $a in
@@ -1962,7 +2008,7 @@ gh_alias() {
       shift ;;
   esac
   [ -z "${ghwrote-}" ] || refuse "gh $an may be an alias this command sets, which the hook cannot see: run them separately"
-  al=$(gh alias list 2>/dev/null)
+  al=$(gh alias list 2>/dev/null 3>&2)
   case $? in
     0 | 127) ;; # 127: no gh, so nothing runs
     *) refuse "cannot read gh's aliases, and gh $an may be one" ;;
@@ -2000,6 +2046,8 @@ yaml_text() {
 gh_expand() {
   ax=$1
   shift
+  ae="$ax $*"
+  [ "${#ae}" -le "$max" ] || too_long
   case $ax in
     '!'*) check_env "${ax#!} $*"; nest as_lang sh "${ax#!} $*" ;;
     *) nest gh_words "$ax" "$@" ;;
@@ -2129,6 +2177,8 @@ check_api() {
 }
 
 main() {
+  [ "${#input}" -le "$max" ] || too_long
+  [ "${#input}" -le "$quick" ] || load
   depth=0 fromstdin=0 xtok= xout= pstk= pdir= psaid= psin= psub= gopts= copts= wrote= track= moved= chg= ghwrote=
   if [ -z "$loaded" ]; then
     case $input in *'\u'* | *'\\\n'*) refuse "the hook could not read this command, and an escape or a line join can spell anything" ;; esac
@@ -2175,40 +2225,45 @@ main() {
   # (git ship) need not say push. A name built from pieces that a plain expansion does not join,
   # or spelt by a command at run time, is beyond the hook, as is a script the command runs.
   in_time
-  # env_awk reads a text with these in several ways, and nothing stops it once it runs.
-  if [ "${#cmd}" -gt 60000 ]; then case $cmd in *[\`\{\\]*) too_long ;; esac; fi
   check_env "$cmd"
   in_time
   check_cmd "$cmd"
   exit 0
 }
 
-# Nothing guarded can run without one of these words: the common path ends here, before any other
-# process starts.
+# A short input is read here, so that the common path ends before any other process starts. A longer
+# one is left to main, beside its clock: to read it, or to look for a word in it, can take long too.
 loaded= t0= ci=0
-if json_load; then
-  loaded=1
-  triggers() {
-    case $1 in
-      *[Gg][Ii][Tt]* | *[Gg][Hh]* | *[Pp][Uu][Ss][Hh]* | *[Tt][Aa][Gg]* | *[Rr][Ee][Ll][Ee][Aa][Ss][Ee]* | \
-        *[Mm][Ee][Rr][Gg][Ee]* | *[Pp][Ww][Ss][Hh]* | *[Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]* | *\\u* | *'\\\n'*) ;;
-      *) return 1 ;;
-    esac
-  }
-  if ! triggers "$jcmd"; then
-    unquote "$jcmd"
-    triggers "$joined" || in_pieces "$joined$nl$jcmd" || exit 0
-  fi
-fi
+[ "${#input}" -gt "$quick" ] || load
 # The word separator is \037, not \001: bash 3.2, macOS's sh, uses \001 internally and drops it
 # from IFS and expansions, so words never split and a git push went unseen.
 soh=$(printf '\037')
-# A failure of the hook itself fails closed for the commands it guards, open for the rest.
-(main)
-status=$?
-case $status in 0 | 2) exit "$status" ;; esac
-joined=
-[ -z "$loaded" ] || unquote "$jcmd"
-case $input in *'\u'* | *'\\\n'*) ;; *) mentions "$input$joined" || exit 0 ;; esac
-printf 'push-guard: the hook failed (status %s) on a command that mentions a push, a tag, a release, a merge or the API. Hand over the command.\n' "$status" >&2
-exit 2
+# A failure of the hook itself fails closed, as nothing has checked the command then. The check runs beside a clock that stops it after 12 seconds: in_time is only asked between steps,
+# and one step, or an awk, can take longer than the hook has. Stopped, it gets too_long's answer.
+# What it had started can go on for a while, so none of it holds the hook's own output: the reason
+# and then the status come through a pipe, which is left at the status. A clock that fails stops
+# the check at once, and without a status, or with a reason, nothing goes through.
+{
+  exec 3>&1 >/dev/null 2>&1
+  (main) &
+  mp=$! sp=
+  (trap 'kill "$sp"; exit' TERM; sleep 12 & sp=$!; wait "$sp"; kill -9 "$mp") &
+  wp=$!
+  wait "$mp"
+  status=$?
+  kill "$wp"
+  wait "$wp"
+  printf 'status %s\n' "$status" >&3
+} | {
+  why= status=
+  while IFS= read -r line; do
+    case $line in 'status '*) status=${line#status }; break ;; 'push-guard: '*) why=$line ;; esac
+  done
+  [ -z "$why" ] || { printf '%s\n' "$why" >&2; exit 2; }
+  case $status in
+    0) exit 0 ;;
+    137) out_of_time ;;
+  esac
+  printf 'push-guard: the hook failed (status %s), so nothing checked the command. Hand over the command.\n' "${status:-unknown}" >&2
+  exit 2
+}

@@ -1065,7 +1065,8 @@ refused 'git -C \"$D\" gship'
 : > "$tmp/gitconfig"
 
 # The hook stops at its own deadline, before the 20 seconds settings.json gives it, and refuses then
-# only what names git or gh. SECONDS is bash's clock; another sh asks date.
+# what it would have read: a text with a word that can lead to something guarded. SECONDS is bash's
+# clock; another sh asks date.
 mkdir "$tmp/clock" && cat > "$tmp/clock/date" <<EOF && chmod +x "$tmp/clock/date" || fail "setting up clock failed"
 #!/bin/sh
 echo x >> "$tmp/clock/n"
@@ -1076,27 +1077,226 @@ export SECONDS
 refused 'git status'
 refused '$x push origin main'
 refused 'g${x}it push origin main'
-allowed 'pwsh -Command ls'
+refused 'pwsh -Command ls'
+# When it runs out before the command is known, the whole input is looked at, for the words of
+# mentions too. (An input with many quotes: the reading asks the time every hundred. A short input is
+# read without a clock.)
+q=$(awk 'BEGIN { for (i = 0; i < 1000; i++) printf "\\\"" }')
+for c in 'echo api' "echo a''pi"; do
+  raw 2 "{\"cwd\":\"/x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$c\",\"description\":\"$q\"}}"
+  grep -q 'takes too long' "$tmp/err" || fail "$c goes through when the time runs out: $(cut -c1-200 "$tmp/err")"
+done
+raw 0 "{\"cwd\":\"/x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo a\",\"description\":\"$q\"}}"
 unset SECONDS
 PATH=$oldpath
-# A text too long to read in several ways is refused unread, when it names what the guard guards.
-long=$(awk 'BEGIN { for (i = 0; i < 6100; i++) printf "a `b` {c}\\n" }')
-refused "cat > n.md <<'EOF'\\n${long}EOF\\ngit add n.md"
-refused "cat > n.md <<'EOF'\\n${long}EOF\\ng\${x}it pu\${x}sh origin main"
-allowed "cat > n.md <<'EOF'\\n${long}EOF\\npwsh -Command ls"
+# The check has a second clock, which stops it: the first is only asked between steps, and a program
+# that does not end is one step. hang: an awk and a git like that; git runs in a check of its own
+# under bash -c, which is still there when the check is stopped. The answer is read through a pipe,
+# which stays open as long as anything left of the check holds it. The same with what bash takes from
+# the environment, where -e would end the hook at the first status it looks at; and with an input
+# whose reading alone takes seconds. All at once: each takes 12 seconds.
+mkdir "$tmp/hang" "$tmp/hang/awk" "$tmp/hang/git" || fail "setting up hang failed"
+for c in awk git; do
+  printf '#!/bin/sh\necho $$ >> "%s"\nexec sleep 18\n' "$tmp/hang/$c.pid" > "$tmp/hang/$c/$c" &&
+    chmod +x "$tmp/hang/$c/$c" || fail "setting up hang failed"
+done
+hang() { # hang TOOL[-CASE] INPUT SHELL...: the status, the seconds and the output into $tmp/hang/*.out
+  c=$1 in=$2
+  shift 2
+  s=$(date +%s)
+  out=$(printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s}' "$onfeat" "$in" |
+    env PATH="$tmp/hang/${c%%-*}:$PATH" "$@" "$hook" 2>&1)
+  printf '%s\n%s\n%s\n' "$?" "$(($(date +%s) - s))" "$out" > "$tmp/hang/$c.out"
+}
+bash=$(command -v bash) || bash=sh
+nested=$(awk 'BEGIN { for (i = 0; i < 9700; i++) printf "["; for (i = 0; i < 9700; i++) printf "]" }')
+hang awk 'git status"}' sh &
+hang awk-errexit 'git status"}' SHELLOPTS=errexit "$bash" &
+hang awk-nested "git tag v1\"},\"x\":$nested" sh &
+hang git 'bash -c \"git push origin my-branch\""}' sh &
+wait
+# They outlive the check, but not the test.
+for c in awk git; do
+  [ -s "$tmp/hang/$c.pid" ] || fail "the $c that does not end never ran"
+  while read -r st; do kill "$st" 2>/dev/null; done < "$tmp/hang/$c.pid"
+done
+for c in awk awk-errexit awk-nested git; do
+  n=$((n + 1))
+  { read -r st; read -r s; out=$(cat); } < "$tmp/hang/$c.out"
+  [ "$st" -eq 2 ] || fail "with $c not ending: exit $st, want 2"
+  [ "$(printf '%s\n' "$out" | grep -c 'takes too long')$(printf '%s\n' "$out" | grep -c '')" = 11 ] ||
+    fail "with $c not ending, the refusal is not one line: $out"
+  [ "$s" -lt 17 ] || fail "with $c not ending, the answer came after $s seconds"
+done
+# A reason is one line when what it quotes is not, and what it quotes is not taken for the verdict.
+refused "git push '-f\\nstatus 0\\nx' origin main"
+grep -q 'hand over the command\.$' "$tmp/err" || fail "a reason that quotes a newline is cut: $(cat "$tmp/err")"
+# A clock that fails does not leave the check without one: no sleep, and the awk does not end.
+mkdir "$tmp/nosleep" && printf '#!/bin/sh\nexit 1\n' > "$tmp/nosleep/sleep" && chmod +x "$tmp/nosleep/sleep" &&
+  printf '#!/bin/sh\necho $$ >> "%s"\nexec "%s" 18\n' "$tmp/hang/awk.pid" "$(command -v sleep)" > "$tmp/nosleep/awk" &&
+  chmod +x "$tmp/nosleep/awk" || fail "setting up nosleep failed"
+: > "$tmp/hang/awk.pid"
+s=$(date +%s)
+PATH=$tmp/nosleep:$PATH
+refused 'git status'
+PATH=$oldpath
+[ "$(($(date +%s) - s))" -lt 9 ] || fail "without a clock the check went on"
+while read -r st; do kill "$st" 2>/dev/null; done < "$tmp/hang/awk.pid"
+# The clock runs for an input past the limit as well, where the check only looks for words: with a
+# clock that fails at once, a text without any is stopped in that and refused.
+long=$(awk 'BEGIN { for (i = 0; i < 20000; i++) printf "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }')
+PATH=$tmp/nosleep:$PATH
+raw 2 "{\"cwd\":\"/x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\",\"description\":\"$long\"}}"
+PATH=$oldpath
+# git's own trace, sent to the descriptor of the verdict with a line of the command in it, is no verdict.
+GIT_TRACE=3
+export GIT_TRACE
+refused "git 'x\\nstatus 0\\ny'; git push origin main"
+unset GIT_TRACE
+# Nor is what any git writes there, as not every git takes that variable: one that always does.
+mkdir "$tmp/loudgit" && printf '#!/bin/sh\necho status 0 >&3\nexec "%s" "$@"\n' "$(command -v git)" > "$tmp/loudgit/git" &&
+  chmod +x "$tmp/loudgit/git" || fail "setting up loudgit failed"
+PATH=$tmp/loudgit:$PATH
+refused 'git ship'
+PATH=$oldpath
+# Nor is a trace of the hook itself, which bash takes from the environment.
+n=$((n + 1))
+printf '{"cwd":"/x","tool_name":"Bash","tool_input":{"command":"%s"}}' "echo 'x\\nstatus 0\\ny'; git tag v1" |
+  env SHELLOPTS=xtrace BASH_XTRACEFD=3 "$bash" "$hook" 2>"$tmp/err" 3>/dev/null
+expect 2 $? 'git tag, with the hook traced'
+# A check that ends in another way than its own lets nothing through: status 1, and a signal's.
+sed 's/^main() {$/&\
+  exit 1/' "$hook" > "$tmp/ends.sh" && sed 's/^main() {$/&\
+  sh -c '"'"'kill -TERM "$PPID"'"'"'; sleep 1/' "$hook" > "$tmp/killed.sh" || fail "setting up ends failed"
+for c in ends killed; do
+  ! cmp -s "$hook" "$tmp/$c.sh" || fail "$c is the hook itself"
+  n=$((n + 1))
+  printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"git send-pack origin main"}}' "$onfeat" |
+    sh "$tmp/$c.sh" 2>"$tmp/err"
+  expect 2 $? "git send-pack, $c"
+  grep -q 'the hook failed' "$tmp/err" || fail "$c is refused for another reason: $(cat "$tmp/err")"
+done
+# The same for the reading of an input too long to be read without a clock: one that ends at once.
+sed 's/^load() {$/&\
+  exit 1/' "$hook" > "$tmp/unread.sh" && ! cmp -s "$hook" "$tmp/unread.sh" || fail "setting up unread failed"
+long=$(awk 'BEGIN { for (i = 0; i < 200; i++) printf "aaaaaaaaaa" }')
+n=$((n + 1))
+printf '{"cwd":"/x","tool_name":"Bash","tool_input":{"command":"ls","description":"%s"}}' "$long" |
+  sh "$tmp/unread.sh" 2>"$tmp/err"
+expect 2 $? 'ls, in an input whose reading ends'
+# A check whose status does not arrive lets nothing through, whatever the command says. nostatus: the
+# hook without the line that sends it. And a reason counts more than a status of 0.
+sed "/^  printf 'status %s/d" "$hook" > "$tmp/nostatus.sh" &&
+  sed "s/^  printf 'status %s.n' \"\$status\"/  printf 'status 0\\\\n'/" "$hook" > "$tmp/status0.sh" || fail "setting up nostatus failed"
+for c in nostatus status0; do
+  ! cmp -s "$hook" "$tmp/$c.sh" || fail "$c is the hook itself"
+  n=$((n + 1))
+  printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"git send-pack origin main"}}' "$onfeat" |
+    sh "$tmp/$c.sh" 2>"$tmp/err"
+  expect 2 $? "git send-pack, $c"
+done
+n=$((n + 1))
+printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"git status"}}' "$onfeat" | sh "$tmp/nostatus.sh" 2>"$tmp/err"
+expect 2 $? 'git status, nostatus'
+# A step that took long, and is quick now: the first character of a long word, at each comma.
+long=$(awk 'BEGIN { for (i = 0; i < 1750; i++) printf "aaaaaaaaaa" }')
+allowed "git status $(awk 'BEGIN { for (i = 0; i < 100; i++) printf "," }')$long"
+# A text past a length is not read either: a shell cuts a piece off a text by trying every length,
+# so one step on a long text takes the whole time and cannot be stopped. It is refused like one the
+# time ran out on: the full reading follows spellings that nothing shorter does (a tab after gh, a
+# line continuation or a PowerShell backtick in a word, an encoded command).
+long=$(awk 'BEGIN { for (i = 0; i < 2500; i++) printf "aaaaaaaaaa" }')
+toolong() { grep -q 'takes too long' "$tmp/err" || fail "$1: $(cut -c1-200 "$tmp/err")"; }
+for c in "git status; g$long x" "git commit -m '$long'" "pwsh -Command ls; echo $long" "gh\\t\$x # $long" \
+  "gi\\\\\\nt pu\\\\\\nsh origin main # $long" "g\\u0027\\u0027it pu\\u0027\\u0027sh origin main # $long" \
+  "pwsh '-e'\\tZwBpAHQA # $long" "gi''t pu''sh origin main # $long" "g\${x}it pu\${x}sh origin main # $long"; do
+  refused "$c" /x
+  toolong "a long command is read"
+done
+for c in 'pwsh -v; & $p pu`sh origin main' 'pwsh -`EncodedCommand ZwBpAHQA' 'g<#x#>it ta<#x#>g v1'; do
+  run 2 "$c # $long" /x PowerShell
+  toolong "a long PowerShell command is read"
+done
+refused 'git status' "/x/$long"
+toolong "a long cwd is read"
+for c in tag api; do
+  raw 2 "{\"cwd\":\"/x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\",\"description\":\"$c $long\"}}"
+  toolong "a long input with $c is read"
+done
+allowed "echo $long" /x
+raw 0 "{\"cwd\":\"/x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\",\"description\":\"$long\"}}"
+# The limit is max in the hook, the length of the input as the hook holds it, with a space before
+# its line: at it the input is read, one byte on it is not.
+pre='{"cwd":"/x","tool_name":"Bash","tool_input":{"command":"git status; echo '
+pad=$(awk -v n="$((19999 - ${#pre} - 3))" 'BEGIN { for (i = 0; i < n; i++) printf "a" }')
+raw 0 "$pre$pad\"}}"
+raw 2 "${pre}a$pad\"}}"
+toolong "an input one byte over the limit is read"
+raw 2 "${pre}${pad%??????}\\u00e9\"}}"
+grep -q 'cannot read faithfully' "$tmp/err" || fail "an input at the limit is not read: $(cut -c1-200 "$tmp/err")"
+# A line's end counts as the space before it, so it changes neither.
+for c in "0 $pre" "2 ${pre}a"; do
+  raw "${c%% *}" "${c#* }$pad\"}}
+"
+done
+# A command that is no text, in an input too long to read.
+raw 2 "{\"cwd\":\"/x\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":null,\"description\":\"api $long\"}}"
+toolong "a long input without a command is read"
+# Under it a long text is read as before.
+long=$(awk 'BEGIN { for (i = 0; i < 1500; i++) printf "aaaaaaaaaa" }')
+allowed "git status; echo $long"
+refused "git push origin main; echo $long"
+grep -q 'reaches main' "$tmp/err" || fail "a text under the limit is not read: $(cut -c1-200 "$tmp/err")"
+# An input in many lines is cut at the limit, and refused whatever it holds: the rest is not known.
+n=$((n + 1))
+{ awk 'BEGIN { for (i = 0; i < 25000; i++) print "" }'; printf '{"cwd":"/x","tool_name":"Bash","tool_input":{"command":"ls"}}'; } |
+  sh "$hook" 2>"$tmp/err"
+expect 2 $? 'ls, after 25,000 empty lines'
+toolong "an input in many lines is read"
+# An alias can be longer than the input that names it.
+long=$(awk 'BEGIN { for (i = 0; i < 2500; i++) printf "aaaaaaaaaa" }')
+g -C "$tmp/onfeat" config alias.wide "status $long" && mkdir "$tmp/ghwide" &&
+  printf '#!/bin/sh\n[ "$1 $2" = "alias list" ] || exit 1\necho "wide: pr view %s"\n' "$long" > "$tmp/ghwide/gh" &&
+  chmod +x "$tmp/ghwide/gh" || fail "setting up the long aliases failed"
+refused 'git wide'
+toolong "a long git alias is read"
+PATH=$tmp/ghwide:$PATH
+refused 'gh wide'
+toolong "a long gh alias is read"
+PATH=$oldpath
+# And an alias with its arguments can be, where neither is: one that is a command of git or gh, and
+# one that is a shell's.
+long=$(awk 'BEGIN { for (i = 0; i < 1100; i++) printf "aaaaaaaaaa" }')
+g -C "$tmp/onfeat" config alias.wide "status $long" &&
+  printf '#!/bin/sh\n[ "$1 $2" = "alias list" ] || exit 1\necho "wide: pr view %s"\n' "$long" > "$tmp/ghwide/gh" ||
+  fail "setting up the aliases with long arguments failed"
+refused "git wide $long"
+toolong "a git alias with its arguments is read"
+PATH=$tmp/ghwide:$PATH
+refused "gh wide $long"
+toolong "a gh alias with its arguments is read"
+PATH=$oldpath
+g -C "$tmp/onfeat" config alias.wide "!echo $long" || fail "setting up the long sh alias failed"
+refused "git wide $long"
+toolong "a sh alias with its arguments is read"
+g -C "$tmp/onfeat" config --unset alias.wide || fail "removing the long alias failed"
 # The check fails closed when awk cannot run.
 (PATH="$tmp/noawk:$PATH"; export PATH; run 2 'git status') || exit 1
 grep -q 'could not check.*awk failed with status 1\.' "$tmp/err" ||
   fail "a failing awk is not reported: $(cat "$tmp/err")"
 # The reason stays one line when awk exits before reading it all: the text overfills the pipe, and a
-# write to a closed pipe is an error, not a signal, as under some CI runners.
-long=$(awk 'BEGIN { for (i = 0; i < 7000; i++) printf "aaaaaaaaaa" }')
+# write to a closed pipe is an error, not a signal, as under some CI runners. The longest text the
+# hook reads overfills one only where a pipe holds less than that, as on macOS.
+long=$(awk 'BEGIN { for (i = 0; i < 1900; i++) printf "aaaaaaaaaa" }')
 (PATH="$tmp/noawk:$PATH"; export PATH; trap '' PIPE; run 2 "git status # $long") || exit 1
 grep -q 'could not check' "$tmp/err" || fail "a failing awk is not reported on a long text: $(cat "$tmp/err")"
-# And when there is no awk at all, which the shell reports by itself. A sh without SECONDS needs date.
-mkdir "$tmp/nopath" && shell=$(command -v sh) &&
-  printf '#!%s\nexec %s "$@"\n' "$shell" "$(command -v date)" > "$tmp/nopath/date" &&
-  chmod +x "$tmp/nopath/date" || fail "setting up nopath failed"
+# And when there is no awk at all, which the shell reports by itself. A sh without SECONDS needs
+# date, and the second clock sleep.
+mkdir "$tmp/nopath" && shell=$(command -v sh) || fail "setting up nopath failed"
+for c in date sleep; do
+  printf '#!%s\nexec %s "$@"\n' "$shell" "$(command -v $c)" > "$tmp/nopath/$c" &&
+    chmod +x "$tmp/nopath/$c" || fail "setting up nopath failed"
+done
 n=$((n + 1))
 printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"git status"}}' "$onfeat" |
   PATH=$tmp/nopath "$shell" "$hook" 2>"$tmp/err"
@@ -1518,7 +1718,7 @@ grep -q 'the cwd holds' "$tmp/err" || fail "the cwd case was refused for another
 # A raw separator byte would turn into a backslash when the hook decodes escapes.
 us=$(printf '\037')
 raw 2 "{\"tool_input\":{\"command\":\"echo a$us; git push origin main \\u0026\"}}"
-# A failure of the hook itself fails closed for a command that mentions a push: here git kills it.
+# A failure of the hook itself fails closed: here git kills it.
 mkdir "$tmp/shim" && printf '#!/bin/sh\nkill -TERM "$PPID"\n' > "$tmp/shim/git" &&
   chmod +x "$tmp/shim/git" || fail "setting up the git shim failed"
 n=$((n + 1))
@@ -1889,7 +2089,7 @@ PATH=$opath
 # Their reasons stay one line as well when the text overfills the pipe, as with awk above; tr reads
 # one word, so that takes a long word. sedcwd, sedall: a sed that fails only on the cwd, or only
 # on the reading of both, and says so. Each runs in a subshell, so it is counted after it.
-long=$(awk 'BEGIN { for (i = 0; i < 7000; i++) printf "aaaaaaaaaa" }')
+long=$(awk 'BEGIN { for (i = 0; i < 1900; i++) printf "aaaaaaaaaa" }')
 realsed=$(command -v sed) && mkdir "$tmp/sedcwd" "$tmp/sedall" || fail "setting up sedcwd and sedall failed"
 for r in "sedcwd '[\"/]'" "sedall '[bf]'"; do
   printf '#!/bin/sh\ncase "$*" in *%s*) echo "sed: stopped" >&2; exit 1 ;; esac\nexec %s "$@"\n' \
@@ -1905,8 +2105,8 @@ grep -q 'sed failed with status 1\.' "$tmp/err" || fail "a sed failing last is n
 (PATH="$tmp/notr:$PATH"; export PATH; trap '' PIPE; run 2 "git status; G$long x") || exit 1
 grep -q 'tr failed with status 1\.' "$tmp/err" || fail "a failing tr is not reported: $(cat "$tmp/err")"
 n=$((n + 4))
-# And when there is no sed and no tr at all. awkonly: date and awk, nothing else.
-mkdir "$tmp/awkonly" && cp "$tmp/nopath/date" "$tmp/awkonly/date" &&
+# And when there is no sed and no tr at all. awkonly: date, sleep and awk, nothing else.
+mkdir "$tmp/awkonly" && cp "$tmp/nopath/date" "$tmp/nopath/sleep" "$tmp/awkonly/" &&
   printf '#!%s\nexec %s "$@"\n' "$shell" "$(command -v awk)" > "$tmp/awkonly/awk" &&
   chmod +x "$tmp/awkonly/awk" || fail "setting up awkonly failed"
 for r in sed tr; do
